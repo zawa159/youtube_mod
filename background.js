@@ -1,106 +1,68 @@
-/******
- *  右クリックした際のコンテキストメニュー作成処理
- *****/
+/** 右クリックメニューと、コンテンツスクリプトからのタブ生成要求を管理する。 */
+const MENU_ID = 'playWithoutListNewTab';
+const MESSAGE_ACTION = 'play_Without_List_NewTab_msg';
+
+// プレイリスト関連情報だけ除去し、開始位置などの情報は維持する。
+const createVideoUrl = (value) => {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !['www.youtube.com', 'youtube.com'].includes(url.hostname)) return null;
+    const id = url.pathname === '/watch' ? url.searchParams.get('v') : /^\/live\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+    if (!id || !/^[\w-]{11}$/.test(id)) return null;
+    url.hostname = 'www.youtube.com';
+    url.pathname = '/watch';
+    url.searchParams.set('v', id);
+    for (const key of ['list', 'index', 'start_radio', 'playnext']) url.searchParams.delete(key);
+    return url.href;
+  } catch { return null; }
+};
+
+// 要求元タブを基準に、同じウィンドウの右隣で開く。
+const openVideoTab = async (value, sourceTab, active) => {
+  const url = createVideoUrl(value);
+  if (!url) throw new Error('対象外の動画URLです。');
+  if (!Number.isInteger(sourceTab?.id)) throw new Error('要求元のタブが取得できません。');
+  const tab = await chrome.tabs.get(sourceTab.id);
+  await chrome.tabs.create({ url, windowId: tab.windowId, index: tab.index + 1, active });
+};
+
 chrome.runtime.onInstalled.addListener(() => {
-    // 「リストを使わず再生」のメニューを作成
-    /*  
-     * メニューがまとまってしまい、使い勝手悪いため、保留
-     *
-    const parent = chrome.contextMenus.create({
-      id: "playWithoutList",
-      title: "リストを使わず再生",
-      contexts: ["link"],
-      targetUrlPatterns: ["*://*.youtube.com/watch*"]
-    });
-    */
-
-    // 「リストを使わず新しいタブで再生」のメニューを作成
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) {
+      console.warn('[youtube_mod]', chrome.runtime.lastError.message);
+      return;
+    }
     chrome.contextMenus.create({
-        id: "playWithoutListNewTab",
-        title: "リストを使わず新しいタブで再生",
-        contexts: ["link"],
-        targetUrlPatterns: ["*://*.youtube.com/watch*"]
+      id: MENU_ID,
+      title: 'リストを使わず新しいタブで再生',
+      contexts: ['link'],
+      targetUrlPatterns: ['https://www.youtube.com/watch*', 'https://youtube.com/watch*', 'https://www.youtube.com/live/*', 'https://youtube.com/live/*']
+    }, () => {
+      if (chrome.runtime.lastError) console.warn('[youtube_mod]', chrome.runtime.lastError.message);
     });
+  });
 });
 
-/******
- *  コンテキストメニューがクリックされたときの動作
- *****/
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-
-    // リストを使わず新しいタブで再生の処理
-    if (info.menuItemId === "playWithoutList" || info.menuItemId === "playWithoutListNewTab") {
-        if (info.linkUrl) {
-            const url = new URL(info.linkUrl);
-            if (url.hostname === "www.youtube.com" && url.pathname === "/watch") {
-                const videoId = url.searchParams.get("v");
-                if (videoId) {
-                    const newUrl = `https://www.youtube.com/watch?v=${videoId}`;
-                    if (info.menuItemId === "playWithoutList") {
-                        // 現在のタブで開く
-                        chrome.scripting.executeScript({
-                            target: { tabId: tab.id },
-                            func: (newUrl) => { window.location.href = newUrl; },
-                            args: [newUrl]
-                        });
-                    } else if (info.menuItemId === "playWithoutListNewTab") {
-                        // 現在タブのindex(位置)を取得する
-                        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-                            // 現在タブ+1の場所を取得
-                            const currentIndex = tabs[0].index + 1;
-                            // 新しいタブで開く
-                            chrome.tabs.create({
-                                url: newUrl,
-                                // active: false, // 新しいタブで開く（フォーカスされない）
-                                active: true,    // 新しいタブで開く（フォーカスされる）
-                                index: currentIndex,
-                            });
-                        });
-                    }
-                }
-            }
-        }
-    }
+  if (info.menuItemId !== MENU_ID) return;
+  openVideoTab(info.linkUrl, tab, true).catch(error => console.warn('[youtube_mod]', error));
 });
 
-/******
- *  youtube_mod_main.jsのリストを使わず新しいタブで再生（中央ボタン）（play_Without_List_NewTab）から
- *  メッセージを受け取った際の処理
- *****/
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-
-    // メッセージ内容がplay_Without_List_NewTabか判定
-    if (request.action === 'play_Without_List_NewTab_msg') {
-
-        console.log("request" + request);
-        // URLオブジェクト作成
-        const url = new URL(request.url);
-
-        // URLが動画形式か判定
-        if (url.hostname === "www.youtube.com" && url.pathname === "/watch") {
-
-            // videoIDパラメータ取得
-            const videoId = url.searchParams.get("v");
-
-            // videoIDパラメータが取得出来ているか判定
-            if (videoId) {
-
-                // パラメータを除いたURLを作成
-                const newUrl = `https://www.youtube.com/watch?v=${videoId}`;
-
-                // 現在タブのindex(位置)を取得する
-                chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-                    // 現在タブ+1の場所を取得
-                    const currentIndex = tabs[0].index + 1;
-
-                    // 新しいタブで開く
-                    chrome.tabs.create({
-                        url: newUrl,
-                        active: false, // 新しいタブで開く（フォーカスされない）
-                        index: currentIndex,
-                    });
-                });
-            }
-        }
-    }
+  if (request?.action !== MESSAGE_ACTION) return false;
+  let originAllowed = false;
+  try {
+    const url = new URL(sender.url);
+    originAllowed = url.protocol === 'https:' && ['www.youtube.com', 'youtube.com'].includes(url.hostname);
+  } catch { /* 不正な送信元は拒否 */ }
+  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !originAllowed) {
+    sendResponse({ ok: false, error: '対象外の送信元です。' });
+    return false;
+  }
+  openVideoTab(request.url, sender.tab, false).then(
+    () => sendResponse({ ok: true }),
+    error => sendResponse({ ok: false, error: error.message })
+  );
+  // 非同期処理が完了するまで応答チャネルを保持する。
+  return true;
 });

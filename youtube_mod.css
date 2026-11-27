@@ -1,0 +1,169 @@
+/* 機能ごとのクラスはJavaScript側で付与する。元のDOMやstyle属性は削除しない。 */
+ytd-watch-flexy.ytmod-menu-newline ytd-watch-metadata #top-row {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+ytd-watch-flexy.ytmod-hide-thanks ytd-watch-metadata :is(ytd-button-renderer, yt-button-view-model, yt-button-shape, button):is([aria-label="Thanks" i], [aria-label="Super Thanks" i], [aria-label="スーパー サンクス"], [aria-label="Super Thanks を送信"]),
+ytd-watch-flexy.ytmod-hide-thanks ytd-watch-metadata :is(ytd-button-renderer, yt-button-view-model, yt-button-shape):has(button:is([aria-label="Thanks" i], [aria-label="Super Thanks" i], [aria-label="スーパー サンクス"], [aria-label="Super Thanks を送信"])) {
+  display: none !important;
+}
+ytd-watch-flexy.ytmod-hide-clip ytd-watch-metadata :is(ytd-button-renderer, yt-button-view-model, yt-button-shape, button):is([aria-label="クリップ"], [aria-label="Clip" i]),
+ytd-watch-flexy.ytmod-hide-clip ytd-watch-metadata :is(ytd-button-renderer, yt-button-view-model, yt-button-shape):has(button:is([aria-label="クリップ"], [aria-label="Clip" i])) {
+  display: none !important;
+}
+ytd-watch-flexy.ytmod-chat-layout:not([fullscreen]) #chat:not([collapsed]) {
+  position: static !important;
+  height: var(--ytmod-chat-height, 1024px) !important;
+}
+ytd-watch-flexy.ytmod-theater-wide:not([fullscreen]) #columns:has(.ytmod-chat-moved) {
+  padding-right: 0 !important;
+}
+.ytmod-chat-moved { width: 100% !important; max-width: none !important; }
+.ytmod-remove-button {
+  align-self: center;
+  /* YouTubeのテーマを優先。変数がない場合もライト/ダークで読める色にする。 */
+  background-color: var(--yt-spec-base-background, #fff);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: var(--yt-spec-text-primary, #0f0f0f);
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html[dark] .ytmod-remove-button {
+  background-color: var(--yt-spec-base-background, #0f0f0f);
+  color: var(--yt-spec-text-primary, #f1f1f1);
+}
+.ytmod-remove-button:hover {
+  background-color: var(--yt-spec-badge-chip-background, #e5e5e5);
+}
+html[dark] .ytmod-remove-button:hover {
+  background-color: var(--yt-spec-badge-chip-background, #303030);
+}
+.ytmod-remove-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+html:not(.ytmod-watch-later) .ytmod-remove-button { display: none !important; }
+
+/* 右側カラムは通常・シアターともチャット→関連動画の縦並び。 */
+ytd-watch-flexy.ytmod-chat-layout:not([fullscreen]) #secondary-inner:has(> .ytmod-chat-moved) {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+ytd-watch-flexy.ytmod-chat-layout:not([fullscreen]) #secondary-inner > #chat-container.ytmod-chat-moved:not([chat-collapsed]) {
+  height: auto !important;
+  max-height: none !important;
+}
+ytd-watch-flexy.ytmod-chat-layout:not([fullscreen]) #secondary-inner .ytmod-chat-moved ytd-live-chat-frame#chat {
+  width: 100% !important;
+  max-width: 100% !important;
+  max-height: none !important;
+}
+ytd-watch-flexy.ytmod-chat-layout:not([fullscreen]) #secondary-inner > .ytmod-chat-moved {
+  position: static !important;
+  order: -100 !important;
+  flex-shrink: 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+/* チャットが移動済みのシアターだけ、プレイヤーの右側予約幅を解除する。 */
+ytd-watch-flexy.ytmod-theater-wide:not([fullscreen]) :is(#full-bleed-container, #player-full-bleed-container, #player-wide-container, #player-theater-container) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-right: 0 !important;
+  padding-right: 0 !important;
+  right: 0 !important;
+  box-sizing: border-box !important;
+  flex: 1 1 100% !important;
+}
+ytd-watch-flexy.ytmod-theater-wide:not([fullscreen]) :is(#full-bleed-container, #player-full-bleed-container, #player-wide-container, #player-theater-container) :is(#player-container, #player-container-outer, #player-container-inner, #player, #ytd-player, #movie_player, .html5-video-container) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+/* YouTubeが動画に旧幅をインライン指定する場合でも、縦横比は保持する。 */
+ytd-watch-flexy.ytmod-theater-wide:not([fullscreen]) #movie_player .html5-video-container {
+  height: 100% !important;
+}
+ytd-watch-flexy.ytmod-theater-wide:not([fullscreen]) #movie_player .html5-video-container > video.html5-main-video {
+  width: 100% !important;
+  height: 100% !important;
+  left: 0 !important;
+  top: 0 !important;
+  object-fit: contain !important;
+  object-position: center !important;
+}
+/* 空のチャットパネルのみ非表示。チャットが戻った時は隠さない。 */
+.ytmod-empty-chat-panel:not(:has(#chat, #chat-container)) { display: none !important; }
+
+/* 全画面だけチャットを隠す。DOMやチャットの開閉状態は変更しない。
+   ネイティブ全画面、YouTubeの属性・プレイヤークラスのいずれにも対応。 */
+html.ytmod-hide-fullscreen-chat:is(:fullscreen, :has(:fullscreen), :has(ytd-watch-flexy:not([hidden])[fullscreen]), :has(#movie_player.ytp-fullscreen)) :is(ytd-live-chat-frame, #chat-container:has(ytd-live-chat-frame)) {
+  display: none !important;
+}
+/* 全画面の右パネルがチャットだけの場合は、その予約領域も隠す。
+   他の表示パネルがあるときは消さない。 */
+html.ytmod-hide-fullscreen-chat:is(:fullscreen, :has(:fullscreen), :has(ytd-watch-flexy:not([hidden])[fullscreen]), :has(#movie_player.ytp-fullscreen)) #panels-full-bleed-container:has(> :is(ytd-live-chat-frame, #chat-container:has(ytd-live-chat-frame))):not(:has(> :not(ytd-live-chat-frame, #chat-container, [hidden], [aria-hidden="true"]))) {
+  display: none !important;
+}
+
+/* 全画面でチャットを非表示にしたときだけ、動画の予約幅と旧インラインサイズを解除。
+   シアター・通常動画・他のパネル・設定OFFには適用しない。 */
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide:not([hidden]) {
+  --ytd-watch-flexy-sidebar-width: 0px !important;
+  --ytd-watch-flexy-sidebar-min-width: 0px !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide #panels-full-bleed-container {
+  display: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide :is(#columns, #primary, #primary-inner, #full-bleed-container, #player-full-bleed-container, #player-wide-container, #player-theater-container, #player-container-outer, #player-container-inner, #player-container, #player, #ytd-player, #movie_player) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  right: 0 !important;
+  left: 0 !important;
+  box-sizing: border-box !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide :is(#full-bleed-container, #player-full-bleed-container, #player-wide-container, #player-theater-container, #player-container-outer, #player-container-inner, #player-container, #player, #ytd-player, #movie_player) {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  flex-shrink: 0 !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide #player-full-bleed-container {
+  flex-basis: 100% !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide #movie_player .html5-video-container {
+  width: 100% !important;
+  height: 100% !important;
+  left: 0 !important;
+  top: 0 !important;
+}
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide #movie_player .html5-video-container > video.html5-main-video {
+  width: 100% !important;
+  height: 100% !important;
+  left: 0 !important;
+  top: 0 !important;
+  object-fit: contain !important;
+  object-position: center !important;
+}
+/* 操作バーにも旧プレイヤー幅が残る場合の対策。 */
+html.ytmod-hide-fullscreen-chat ytd-watch-flexy.ytmod-fullscreen-wide #movie_player .ytp-chrome-bottom {
+  width: auto !important;
+  right: 12px !important;
+}

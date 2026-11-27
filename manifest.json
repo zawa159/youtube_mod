@@ -2,23 +2,38 @@
   "manifest_version": 3,
   "name": "Youtube_mod",
   "author": "zawa159",
-  "version": "1.0.1",
+  "version": "1.1.6",
   "description": "YouTubeの拡張機能",
   "permissions": [
     "contextMenus",
-    "activeTab",
-    "scripting",
-    "tabs"
+    "storage"
   ],
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [{
-    "matches": ["*://*.youtube.com/*"],
-    "run_at": "document_end",
-    "all_frames": true,
-    "js": ["youtube_mod_main.js"]
-  }],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "run_at": "document_end",
+      "all_frames": false,
+      "css": [
+        "youtube_mod.css"
+      ],
+      "js": [
+        "config.js",
+        "utils.js",
+        "features/navigation.js",
+        "features/menu.js",
+        "features/description.js",
+        "features/chat.js",
+        "features/playlist.js",
+        "youtube_mod_main.js"
+      ]
+    }
+  ],
   "action": {
     "default_title": "Youtube_mod",
     "default_popup": "popup.html"
