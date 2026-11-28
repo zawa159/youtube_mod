@@ -10,12 +10,15 @@ with sync_playwright() as p:
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.set_content((ROOT/'popup.html').read_text().replace('<script src="config.js"></script><script src="popup.js"></script>',''))
-        page.evaluate('''() => { window.saved = {youtubeModSettings:{moveChat:false, summaryMode:'focus'}}; window.chrome={runtime:{getManifest:()=>({version:'1.1.6'})},storage:{local:{get:async key=>({[key]:window.saved[key]}),set:async values=>Object.assign(window.saved,values)}}}; }''')
+        page.evaluate('''() => { window.saved = {youtubeModSettings:{moveChat:false, summaryMode:'focus'}}; window.chrome={runtime:{getManifest:()=>({version:'1.1.15'})},storage:{local:{get:async key=>({[key]:window.saved[key]}),set:async values=>Object.assign(window.saved,values)}}}; }''')
         page.add_script_tag(path=ROOT/'config.js')
         page.add_script_tag(path=ROOT/'popup.js')
         page.wait_for_function("!document.querySelector('[name=moveChat]').disabled")
         assert not page.locator('[name=moveChat]').is_checked()
         assert page.locator('[name=hideFullscreenChat]').is_checked()
+        assert page.locator('[name=openSaveDialog]').is_checked()
+        page.locator('[name=openSaveDialog]').uncheck()
+        page.wait_for_function('window.saved.youtubeModSettings.openSaveDialog === false')
         page.locator('[name=hideFullscreenChat]').uncheck()
         page.wait_for_function('window.saved.youtubeModSettings.hideFullscreenChat === false')
         assert page.locator('[name=summaryMode]').input_value()=='focus'

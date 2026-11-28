@@ -28,6 +28,9 @@ let menuCloseTimer = null;
 let menuSwitchTimer = null;
 
 const getVisibleMenu = () => YOUTUBE_MOD.firstVisible(document, MENU_POPUP);
+// 保存先の選択ダイアログなどを、別のホバーメニューで上書きしない。
+const getVisibleDialog = () => YOUTUBE_MOD.firstVisible(document,
+  'ytd-add-to-playlist-renderer, ytd-popup-container tp-yt-paper-dialog, ytd-popup-container yt-dialog-view-model, [role="dialog"][aria-modal="true"]');
 // コンテナやリンクではなく、カーソル直下の実際のボタンだけを対象にする。
 // 検索結果の説明文・動画リンクなどへの意図しない自動クリックを防ぐ。
 const MENU_LINK = 'a[href], [role="link"]';
@@ -48,6 +51,33 @@ const menuTriggerOf = node => {
   const button = node.closest('button');
   return isSafeMenuTrigger(button) ? button : null;
 };
+// 動画再生ページの操作列にある「保存」ボタンのみ許可する。
+// 保存済み・再生リスト全体の保存・動画カードのリンク等は対象外。
+const SAVE_LABEL = /^(?:保存|保存する|再生リストに保存(?:する)?|save|save to playlist)$/i;
+const saveTriggerOf = node => {
+  if (!(node instanceof Element) || node.closest(MENU_LINK)) return null;
+  const button = node.closest('button');
+  if (!button ||
+      !button.closest('ytd-watch-metadata :is(#actions, #actions-inner, #top-level-buttons-computed, #flexible-item-buttons)') ||
+      button.disabled || button.getAttribute('aria-disabled') === 'true' ||
+      button.querySelector(MENU_LINK) || !YOUTUBE_MOD.visible(button)) return null;
+  const label = YOUTUBE_MOD.normalize(button.getAttribute('aria-label') || button.getAttribute('title') || button.textContent);
+  if (!SAVE_LABEL.test(label)) return null;
+  const root = YOUTUBE_MOD.watchRoot(YOUTUBE_MOD.videoId(location.href));
+  return root?.contains(button) ? button : null;
+};
+let lastSaveTrigger = null;
+let lastSaveTime = -Infinity;
+const openSaveDialog = trigger => {
+  if (!YOUTUBE_MOD.config.openSaveDialog || saveTriggerOf(trigger) !== trigger ||
+      getVisibleMenu() || getVisibleDialog() || triggerExpanded(trigger)) return;
+  // ダイアログ生成待ちの間に同じボタンを連打しない。
+  if (lastSaveTrigger === trigger && performance.now() - lastSaveTime < 500) return;
+  lastSaveTrigger = trigger;
+  lastSaveTime = performance.now();
+  // 保存先を選ぶダイアログなので、カーソルが外れても自動では閉じない。
+  trigger.click();
+};
 const insideMenu = (element, node) => Boolean(element && node instanceof Node && element.contains(node));
 const cancelMenuClose = () => { clearTimeout(menuCloseTimer); menuCloseTimer = null; };
 const forgetAutoMenu = () => {
@@ -66,7 +96,7 @@ const isOverAutoMenu = () => Boolean(autoMenu && (insideMenu(autoMenu.trigger, h
 const triggerExpanded = trigger => trigger.matches('[aria-expanded="true"]') || Boolean(trigger.querySelector('[aria-expanded="true"]'));
 
 const openHoveredMenu = trigger => {
-  if (!YOUTUBE_MOD.config.openDropdown || !isSafeMenuTrigger(trigger) || !YOUTUBE_MOD.visible(trigger) || getVisibleMenu() || triggerExpanded(trigger)) return;
+  if (!YOUTUBE_MOD.config.openDropdown || !isSafeMenuTrigger(trigger) || !YOUTUBE_MOD.visible(trigger) || getVisibleMenu() || getVisibleDialog() || triggerExpanded(trigger)) return;
   autoMenu = { trigger, popup: null, started: performance.now() };
   trigger.click();
   resolveAutoPopup();
@@ -89,15 +119,17 @@ const dismissAutoMenu = () => {
 };
 const openNextHoveredMenu = (attempt = 0) => {
   menuSwitchTimer = null;
-  if (!YOUTUBE_MOD.config.openDropdown || autoMenu) return;
-  const trigger = menuTriggerOf(hoveredMenuElement);
+  if (autoMenu || getVisibleDialog()) return;
+  const save = YOUTUBE_MOD.config.openSaveDialog && saveTriggerOf(hoveredMenuElement);
+  const trigger = save || (YOUTUBE_MOD.config.openDropdown && menuTriggerOf(hoveredMenuElement));
   if (!trigger || !YOUTUBE_MOD.visible(trigger)) return;
   // 閉じるアニメーション中に次のポップアップを開かない。
   if (getVisibleMenu()) {
     if (attempt < 8) menuSwitchTimer = setTimeout(() => openNextHoveredMenu(attempt + 1), 50);
     return;
   }
-  openHoveredMenu(trigger);
+  if (save) openSaveDialog(save);
+  else openHoveredMenu(trigger);
 };
 const scheduleMenuClose = () => {
   if (!autoMenu || menuCloseTimer !== null) return;
@@ -128,7 +160,13 @@ const updateHoveredMenu = node => {
 };
 const handleMenuMouseOver = event => {
   updateHoveredMenu(event.target);
-  if (!YOUTUBE_MOD.config.openDropdown || autoMenu || menuSwitchTimer !== null) return;
+  if (autoMenu || menuSwitchTimer !== null || getVisibleDialog()) return;
+  const save = YOUTUBE_MOD.config.openSaveDialog && saveTriggerOf(event.target);
+  if (save) {
+    if (!insideMenu(save, event.relatedTarget)) openSaveDialog(save);
+    return;
+  }
+  if (!YOUTUBE_MOD.config.openDropdown) return;
   const trigger = menuTriggerOf(event.target);
   if (!trigger || insideMenu(trigger, event.relatedTarget)) return;
   openHoveredMenu(trigger);

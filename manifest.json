@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Youtube_mod",
   "author": "zawa159",
-  "version": "1.1.6",
+  "version": "1.1.15",
   "description": "YouTubeの拡張機能",
   "permissions": [
     "contextMenus",
@@ -31,6 +31,18 @@
         "features/chat.js",
         "features/playlist.js",
         "youtube_mod_main.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN",
+      "js": [
+        "features/chat-scroll-page.js"
       ]
     }
   ],

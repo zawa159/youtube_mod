@@ -20,7 +20,7 @@
   let lastRun = 0;
   const MIN_INTERVAL = 150;
   function newState() {
-    return { summaryOpened: false, summaryRequested: config.summaryMode === 'always', chatOpened: false };
+    return { summaryOpened: false, summaryRequested: config.summaryMode === 'always', chatOpened: false, chatAttempt: null, chatTeaserRequested: false, chatTeaserLayout: false };
   }
   function runFunctions(functions, context) {
     for (const func of functions) {
@@ -28,6 +28,7 @@
     }
   }
   function clearRoot() {
+    stopChatTeaserScrollGuard?.();
     restore_Chat();
     if (previousRoot) {
       previousRoot.classList.remove('ytmod-menu-newline', 'ytmod-hide-thanks', 'ytmod-hide-clip');
@@ -61,8 +62,10 @@
         clearRoot();
         // 同じ動画のDOMが再生成された場合のみ再適用。
         const requested = state.summaryRequested;
+        const teaserLayout = state.chatTeaserLayout;
         state = newState();
         state.summaryRequested ||= requested;
+        state.chatTeaserLayout = teaserLayout;
       }
       previousRoot = root;
       syncFullscreenChat(root);
@@ -70,7 +73,10 @@
       if (!config.hiddenThanks) root.classList.remove('ytmod-hide-thanks');
       if (!config.hiddenClip) root.classList.remove('ytmod-hide-clip');
       if (!config.moveChat) { restore_Chat(); clearChatClasses(root); }
-      runFunctions(enabledFunctions(functionVideoArray), { root, state });
+      const currentState = state;
+      runFunctions(enabledFunctions(functionVideoArray), { root, state, retryChat: () => {
+        setTimeout(() => { if (state === currentState && config.openChatReplays) schedule(); }, 1650);
+      } });
     } else {
       runFunctions(enabledFunctions(functionArray), { state });
     }
@@ -97,6 +103,13 @@
     // シアター切替ボタンのクリック、シークバーへのポインタ移動も補助手段にする。
     document.addEventListener('click', event => {
       if (event.target instanceof Element && event.target.closest('.ytp-size-button, .ytp-fullscreen-button')) initializePage();
+      // ユーザーが手動で閉じたチャットを自動展開し直さない。
+      if (event.isTrusted && previousRoot && videoId(location.href) === previousVideo) {
+        const chat = getChat(previousRoot);
+        const teaserToggle = isManualChatTeaserToggle(previousRoot, event.target);
+        if (teaserToggle) state.chatTeaserLayout = true;
+        if ((chat && isManualChatToggle(chat, event.target)) || teaserToggle) state.chatOpened = true;
+      }
     }, true);
     let lastSeekCheck = -Infinity;
     document.addEventListener('pointerover', event => {
@@ -116,7 +129,7 @@
     // 独自イベントが変わった場合にもURL変更を検知する軽量な補助手段。
     setInterval(() => { if (location.href !== previousUrl) initializePage(); }, 1000);
   }
-  const WATCH_RELEVANT = 'ytd-watch-flexy, ytd-watch-metadata, #description-inline-expander, #description, #chat, #chat-container, #secondary, #secondary-inner, #panels-full-bleed-container, #full-bleed-container, #player-full-bleed-container, ytd-engagement-panel-section-list-renderer, ytd-playlist-panel-renderer';
+  const WATCH_RELEVANT = 'ytd-watch-flexy, ytd-watch-metadata, #description-inline-expander, #description, #chat, #chat-container, #secondary, #secondary-inner, #panels-full-bleed-container, #full-bleed-container, #player-full-bleed-container';
   const PLAYLIST_RELEVANT = 'ytd-playlist-video-list-renderer, ytd-playlist-video-renderer';
   function relatedMutation(mutation, selector) {
     const target = mutation.target;
@@ -136,7 +149,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'collapsed', 'theater', 'fullscreen', 'full-bleed-player', 'video-id', 'aria-expanded', 'live-chat-present-and-expanded', 'is-two-columns_', 'chat-collapsed', 'visibility', 'aria-hidden']
+      attributeFilter: ['hidden', 'collapsed', 'theater', 'fullscreen', 'full-bleed-player', 'video-id', 'aria-expanded', 'aria-label', 'aria-disabled', 'disabled', 'live-chat-present-and-expanded', 'is-two-columns_', 'chat-collapsed']
     });
   }
   function initialize() {
@@ -157,7 +170,8 @@
       state.summaryRequested = config.summaryMode === 'always';
     }
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
-    if (!old.openChatReplays && config.openChatReplays) state.chatOpened = false;
+    if (!config.openChatReplays) stopChatTeaserScrollGuard?.();
+    if (!old.openChatReplays && config.openChatReplays) { state.chatOpened = false; state.chatAttempt = null; state.chatTeaserRequested = false; }
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());
     if (!config.watchLaterRemoveButton) document.querySelectorAll('.ytmod-remove-button').forEach(el => el.remove());
     if (initialized) schedule();

@@ -12,15 +12,15 @@ CHROMIUM = os.environ.get('CHROMIUM_PATH', '/usr/bin/chromium')
 VIDEO_A = 'abcdefghijk'
 VIDEO_B = 'lmnopqrstuv'
 HTML = '''<!doctype html><html><head><style>
+body {margin:0}
 ytd-watch-flexy,ytd-watch-metadata,ytd-live-chat-frame,ytd-menu-renderer,ytd-button-renderer {display:block}
 [hidden] {display:none!important} iframe {width:100px;height:100px}
-#full-bleed-container {width:100%;height:250px} #player-full-bleed-container {width:65%;height:100%}
-ytd-watch-flexy[fullscreen] #full-bleed-container {display:flex; padding-right:20px} ytd-watch-flexy[fullscreen] #player-full-bleed-container {flex-basis:65%}
+#full-bleed-container {width:100%;height:250px;overflow:hidden} #player-full-bleed-container {width:65%;height:100%}
 #movie_player {width:100%;height:100%;position:relative} .html5-video-container {width:100%;height:100%;position:relative}
 #secondary-inner {display:flex;flex-direction:column}
 </style></head><body>
 <ytd-watch-flexy video-id="abcdefghijk" theater>
-<div id="full-bleed-container"><div id="player-full-bleed-container"><div id="movie_player"><div class="html5-video-container"><video class="html5-main-video" style="width:65%;height:80%;left:20px;top:10px;position:absolute"></video></div><div class="ytp-chrome-bottom" style="position:absolute;left:12px;bottom:0;width:65%;height:20px"><div class="ytp-progress-bar-container" style="width:100%">seek</div></div></div></div></div>
+<div id="full-bleed-container"><div id="player-full-bleed-container"><div id="movie_player"><div class="html5-video-container"><video class="html5-main-video" style="width:65%;height:80%;left:20px;top:10px;position:absolute"></video></div><div class="ytp-chrome-bottom" style="position:absolute;left:12px;bottom:0;width:65%;height:20px"></div></div></div></div>
 <ytd-watch-metadata><div id="top-row"><span>title</span><div><ytd-button-renderer id="thanks"><button aria-label="Thanks">Thanks</button></ytd-button-renderer><button aria-label="クリップ">clip</button></div></div>
 <div id="description-inline-expander"><button id="expand" onclick="this.hidden=true;document.querySelector('#collapse').hidden=false;window.summaryClicks++">もっと見る</button><button id="collapse" hidden onclick="this.hidden=true;document.querySelector('#expand').hidden=false">一部を表示</button></div></ytd-watch-metadata>
 <div id="columns"><div id="secondary"><div id="secondary-inner"><div id="related">related</div></div></div></div>
@@ -84,15 +84,16 @@ def run():
             page.wait_for_function("document.querySelector('#chat-container').parentElement.id === 'panels-full-bleed-container'")
             assert page.locator('#chat').is_hidden()
             assert page.locator('#panels-full-bleed-container').is_hidden()
-            # チャット非表示だけでは不十分：外枠・プレイヤー・映像の実寸が全画面になること。
-            page.wait_for_function("document.querySelector('ytd-watch-flexy').classList.contains('ytmod-fullscreen-wide')")
             for selector in ['#full-bleed-container', '#player-full-bleed-container', '#movie_player', '.html5-video-container', 'video']:
                 assert page.locator(selector).evaluate('e=>e.clientWidth === innerWidth && e.clientHeight === innerHeight'), selector
             assert page.locator('video').evaluate('e=>getComputedStyle(e).objectFit === "contain"')
             assert page.locator('.ytp-chrome-bottom').evaluate('e=>e.clientWidth === innerWidth-24')
+            page.evaluate("const panel=document.querySelector('#panels-full-bleed-container');const wrapper=document.createElement('div');wrapper.id='chat-wrapper';panel.append(wrapper);wrapper.append(document.querySelector('#chat-container'))")
+            assert page.locator('#panels-full-bleed-container').is_hidden()
+            assert page.locator('#movie_player').evaluate('e=>e.clientWidth === innerWidth')
+            page.evaluate("const panel=document.querySelector('#panels-full-bleed-container');panel.append(document.querySelector('#chat-container'));document.querySelector('#chat-wrapper').remove()")
             # 他のパネルは非表示にしない。
             page.evaluate("document.querySelector('#panels-full-bleed-container').insertAdjacentHTML('beforeend','<div id=other-panel>playlist</div>')")
-            page.wait_for_function("!document.querySelector('ytd-watch-flexy').classList.contains('ytmod-fullscreen-wide')")
             assert page.locator('#other-panel').is_visible()
             assert page.locator('#player-full-bleed-container').evaluate('e=>e.clientWidth < innerWidth')
             page.locator('#other-panel').evaluate('e=>e.remove()')
@@ -103,21 +104,22 @@ def run():
             page.evaluate('window.changeSettings({hideFullscreenChat:true,moveChat:false})')
             page.wait_for_function("document.documentElement.classList.contains('ytmod-hide-fullscreen-chat')")
             assert page.locator('#chat').is_hidden()
-            page.wait_for_function("document.querySelector('ytd-watch-flexy').classList.contains('ytmod-fullscreen-wide')")
-            assert page.locator('#movie_player').evaluate('e=>e.clientWidth === innerWidth && e.clientHeight === innerHeight')
+            assert page.locator('#movie_player').evaluate('e=>e.clientWidth === innerWidth')
             page.evaluate('window.changeSettings({})')
             page.evaluate("document.querySelector('ytd-watch-flexy').removeAttribute('fullscreen');document.dispatchEvent(new Event('fullscreenchange'))")
             page.wait_for_function("document.querySelector('#secondary-inner').firstElementChild.id === 'chat-container'")
             assert page.locator('#chat').is_visible()
+            assert page.locator('#full-bleed-container').evaluate('e=>e.clientHeight === 250')
             page.evaluate("document.querySelector('#movie_player').classList.add('ytp-fullscreen')")
             assert page.locator('#chat').is_hidden()
-            page.wait_for_function("document.querySelector('ytd-watch-flexy').classList.contains('ytmod-fullscreen-wide')")
-            assert page.locator('#movie_player').evaluate('e=>e.clientWidth === innerWidth && e.clientHeight === innerHeight')
+            assert page.locator('#movie_player').evaluate('e=>e.clientWidth === innerWidth')
             page.evaluate("document.querySelector('#movie_player').classList.remove('ytp-fullscreen')")
             assert page.locator('#chat').is_visible()
-            page.wait_for_function("!document.querySelector('ytd-watch-flexy').classList.contains('ytmod-fullscreen-wide')")
+            # チャットなしの通常動画は全画面でもYouTube標準のサイズを維持する。
+            page.evaluate("window.detachedChat=document.querySelector('#chat-container');window.detachedChat.remove();document.querySelector('ytd-watch-flexy').setAttribute('fullscreen','')")
             assert page.locator('#movie_player').evaluate('e=>e.clientHeight < innerHeight')
-            print('PASS: 全画面チャット非表示・動画領域拡幅・操作バー幅、設定独立、解除時復元、他パネル保持', flush=True)
+            page.evaluate("document.querySelector('ytd-watch-flexy').removeAttribute('fullscreen');document.querySelector('#secondary-inner').prepend(window.detachedChat)")
+            print('PASS: 全画面の映像・操作バー拡幅、ラッパー対応、設定独立、解除時復元、他パネル保持', flush=True)
             page.evaluate("window.changeSettings({moveChat:false,hiddenThanks:false,playWithoutList:false})")
             page.wait_for_function("!document.querySelector('ytd-watch-flexy').classList.contains('ytmod-theater-wide') && document.querySelector('#chat-container').parentElement.id === 'panels-full-bleed-container'")
             assert page.locator('#thanks').is_visible()

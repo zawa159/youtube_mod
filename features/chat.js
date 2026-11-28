@@ -1,65 +1,145 @@
 /** チャットの展開と配置。通常・シアターとも関連動画の上に置く。 */
 const getChat = (root) => root.querySelector('ytd-live-chat-frame#chat, ytd-live-chat-frame');
-const open_chat_replays = ({ root, state }) => {
-  if (state.chatOpened) return;
+// 表記揺れを吸収し、チャットを開く操作だけを対象にする。
+const CHAT_OPEN_LABEL = /^(?:チャット(?:の)?リプレイ(?:を)?(?:表示|開く)(?:する)?|チャット(?:を)?(?:表示|開く)(?:する)?|show(?: live)? chat(?: replay)?|open(?: live)? chat(?: replay)?)$/i;
+const CHAT_CLOSE_LABEL = /^(?:チャット(?:の)?リプレイ(?:を)?(?:非表示|閉じる)(?:にする)?|チャット(?:を)?(?:非表示|閉じる)(?:にする)?|閉じる|hide(?: live)? chat(?: replay)?|close(?: live)? chat(?: replay)?|close)$/i;
+const chatLabelMatches = (el, pattern) => [el.getAttribute('aria-label'), el.getAttribute('title'), el.textContent].some(value => {
+  const label = YOUTUBE_MOD.normalize(value);
+  return pattern.test(label) || (/^[\u3000-\u9fff]/.test(label) && pattern.test(label.replace(/\s+/g, '')));
+});
+const chatControls = 'button, [role="button"], tp-yt-paper-button';
+const chatToggle = chat => {
+  const controls = [...chat.querySelectorAll(chatControls)].filter(el => YOUTUBE_MOD.visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+  const open = controls.find(el => chatLabelMatches(el, CHAT_OPEN_LABEL) && !chatLabelMatches(el, CHAT_CLOSE_LABEL));
+  if (open) return open;
+  // 旧UIでは collapsed 属性と専用の開閉ボタンを組み合わせて判定できる。
+  if (chat.hasAttribute('collapsed')) return controls.find(el => el.closest('#show-hide-button') && !chatLabelMatches(el, CHAT_CLOSE_LABEL)) ?? null;
+  return null;
+};
+const isManualChatToggle = (chat, target) => {
+  const button = target instanceof Element && target.closest(chatControls);
+  return Boolean(button && chat.contains(button) && (button.closest('#show-hide-button') || chatLabelMatches(button, CHAT_OPEN_LABEL) || chatLabelMatches(button, CHAT_CLOSE_LABEL)));
+};
+// 概要欄下の新形式：チャット専用カードにある「パネルを開く」だけを対象にする。
+const CHAT_TEASER = 'ytd-watch-metadata #teaser-carousel yt-video-metadata-carousel-view-model[role="button"]';
+const isChatTeaser = el => /^(?:チャット(?:の)?リプレイ|チャット|(?:live )?chat(?: replay)?)$/i.test(YOUTUBE_MOD.normalize(el.getAttribute('aria-label')));
+// 動画の途中でカードが消えても、同じ動画では新形式と記憶する。
+const hasChatTeaser = root => [...root.querySelectorAll(CHAT_TEASER)].some(card => isChatTeaser(card) && YOUTUBE_MOD.visible(card));
+const chatTeaserToggle = root => {
+  for (const card of root.querySelectorAll(CHAT_TEASER)) {
+    if (!isChatTeaser(card) || !YOUTUBE_MOD.visible(card) || card.getAttribute('aria-expanded') === 'true' || card.getAttribute('aria-disabled') === 'true') continue;
+    const button = [...card.querySelectorAll('yt-carousel-item-view-model button')].find(el =>
+      YOUTUBE_MOD.visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+      el.getAttribute('aria-expanded') !== 'true' && !el.closest('a[href]') &&
+      chatLabelMatches(el, /^(?:パネルを開く|open panel)$/i));
+    if (button) return button;
+  }
+  return null;
+};
+const isManualChatTeaserToggle = (root, target) => {
+  const card = target instanceof Element && target.closest(CHAT_TEASER);
+  return Boolean(card && root.contains(card) && isChatTeaser(card));
+};
+// カードの自動クリックは YouTube 側のフォーカス移動・スクロールを伴うことがある。
+// 自動展開時だけ元のページ位置を維持し、ユーザー操作や遷移があれば即座に解除する。
+const CHAT_TEASER_SCROLL_GUARD_MS = 1500;
+let stopChatTeaserScrollGuard = null;
+const clickChatTeaser = (root, teaser) => {
+  stopChatTeaserScrollGuard?.();
+  const video = YOUTUBE_MOD.videoId(location.href);
+  const x = window.scrollX;
+  const y = window.scrollY;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer;
+  let correctionLogged = false;
+  const stop = () => {
+    controller.abort();
+    clearTimeout(timer);
+    document.dispatchEvent(new Event('ytmod-chat-scroll-end'));
+    if (stopChatTeaserScrollGuard === stop) stopChatTeaserScrollGuard = null;
+  };
+  stopChatTeaserScrollGuard = stop;
+  const restorePosition = () => {
+    if (!root.isConnected || !YOUTUBE_MOD.config.openChatReplays ||
+        isFullscreenMode(root) || YOUTUBE_MOD.videoId(location.href) !== video) {
+      stop();
+      return;
+    }
+    if (window.scrollX !== x || window.scrollY !== y) {
+      chatDiagnostic('scroll:correct', { toX: x, toY: y });
+      if (!correctionLogged) {
+        YOUTUBE_MOD.debug('チャット自動展開: スクロール補正', { from: window.scrollY, to: y });
+        correctionLogged = true;
+      }
+      // smooth が指定されたページでも即座に戻し、スクロールアニメーションを発生させない。
+      window.scrollTo({ left: x, top: y, behavior: 'instant' });
+    }
+  };
+  const cancelOnInput = event => { if (event.isTrusted) stop(); };
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    window.addEventListener(type, cancelOnInput, { capture: true, passive: true, signal });
+  }
+  document.addEventListener('yt-navigate-start', stop, { signal });
+  window.addEventListener('popstate', stop, { signal });
+  document.addEventListener('fullscreenchange', stop, { signal });
+  // window のスクロールだけを対象にし、チャット内のスクロールには干渉しない。
+  window.addEventListener('scroll', restorePosition, { passive: true, signal });
+  timer = setTimeout(stop, CHAT_TEASER_SCROLL_GUARD_MS);
+  document.dispatchEvent(new Event('ytmod-chat-scroll-start'));
+  try {
+    chatDiagnostic('teaser:before');
+    teaser.click();
+    chatDiagnostic('teaser:after');
+    restorePosition();
+  } catch (error) {
+    stop();
+    throw error;
+  }
+};
+const open_chat_replays = ({ root, state, retryChat }) => {
+  if (state.chatOpened || state.chatTeaserRequested) return;
   const chat = getChat(root);
-  if (!YOUTUBE_MOD.visible(chat)) return;
-  const labels = new Set(['チャットのリプレイを表示', 'チャットを表示', 'show chat replay', 'show chat', 'show live chat replay'].map(YOUTUBE_MOD.normalize));
-  const button = [...chat.querySelectorAll('button, [role="button"], tp-yt-paper-button')].find(element =>
-    YOUTUBE_MOD.visible(element) && (labels.has(YOUTUBE_MOD.normalize(element.getAttribute('aria-label'))) || labels.has(YOUTUBE_MOD.normalize(element.textContent))));
-  const collapsed = chat.hasAttribute('collapsed');
-  const toggle = button ?? (collapsed ? YOUTUBE_MOD.firstVisible(chat, '#show-hide-button button, #show-hide-button [role="button"], #show-hide-button tp-yt-paper-button, #show-hide-button') : null);
-  if (toggle) { state.chatOpened = true; toggle.click(); }
-  else if (!collapsed && YOUTUBE_MOD.firstVisible(chat, 'iframe')) state.chatOpened = true;
+  const chatVisible = YOUTUBE_MOD.visible(chat);
+  const toggle = chatVisible ? chatToggle(chat) : null;
+  if (!toggle) {
+    // 新形式はチャット本体が未生成・非表示でも、概要欄側のカードから開ける。
+    const teaser = !isFullscreenMode(root) && chatTeaserToggle(root);
+    if (teaser) {
+      // パネルを閉じた場合に再度開かないよう、新形式では動画ごとに一度だけ要求する。
+      // これはクリック要求済みの記録であり、実際の展開成功の判定とは区別する。
+      state.chatTeaserRequested = true;
+      state.chatTeaserLayout = true;
+      clickChatTeaser(root, teaser);
+      YOUTUBE_MOD.debug('チャットカード展開要求');
+      return;
+    }
+    // iframe が先に生成されても、それだけで展開完了にはしない。
+    if (chatVisible && state.chatAttempt && !chat.hasAttribute('collapsed') && YOUTUBE_MOD.firstVisible(chat, 'iframe')) state.chatOpened = true;
+    return;
+  }
+  const now = performance.now();
+  const previous = state.chatAttempt;
+  // 反映が遅い場合のみ再試行。連打や無限ループを防止する。
+  if (previous && (previous.count >= 3 || now - previous.time < 1600)) return;
+  state.chatAttempt = { count: (previous?.count ?? 0) + 1, time: now };
+  toggle.click();
+  YOUTUBE_MOD.debug('チャット展開要求', state.chatAttempt.count);
+  retryChat?.();
 };
 const isTheaterMode = root => root.hasAttribute('theater') || root.hasAttribute('full-bleed-player');
 const isFullscreenMode = root => root.hasAttribute('fullscreen') || Boolean(document.fullscreenElement) || Boolean(root.querySelector('#movie_player.ytp-fullscreen'));
-// 全画面のチャット非表示と、チャット専用の予約幅の解放を分けて管理する。
+// CSSの非表示切替後にプレイヤーのサイズ計算を更新する（状態が変わった時のみ）。
 let fullscreenChatHidden = false;
-let fullscreenWideRoot = null;
-let fullscreenPlayer = null;
-let fullscreenPlayerObserver = null;
-const hasOtherFullscreenPanel = root => {
-  const panel = root.querySelector('#panels-full-bleed-container');
-  if (!panel) return false;
-  const visible = el => !el.hidden && el.getAttribute('aria-hidden') !== 'true' &&
-    getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' &&
-    (!el.matches('ytd-engagement-panel-section-list-renderer[visibility]') || el.getAttribute('visibility') === 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
-  // チャットと別のパネルが共存する場合は、別パネルの領域を奪わない。
-  const other = [...panel.querySelectorAll('ytd-engagement-panel-section-list-renderer, ytd-playlist-panel-renderer')].some(el => {
-    for (let parent = el; parent && parent !== panel; parent = parent.parentElement) if (!visible(parent)) return false;
-    return true;
-  });
-  return other || [...panel.children].some(el => visible(el) &&
-    !el.matches('ytd-live-chat-frame, #chat-container') && !el.querySelector('ytd-live-chat-frame') &&
-    Boolean(el.children.length || el.textContent.trim() || el.matches('iframe, video')));
-};
 const syncFullscreenChat = root => {
-  // プレイヤーのクラスだけで全画面を切り替えるUIも監視する。監視対象はプレイヤー1要素のみ。
-  const player = root?.querySelector('#movie_player') ?? null;
-  if (player !== fullscreenPlayer) {
-    fullscreenPlayerObserver?.disconnect();
-    fullscreenPlayer = player;
-    fullscreenPlayerObserver = null;
-    if (player) {
-      let wasFullscreen = player.classList.contains('ytp-fullscreen');
-      fullscreenPlayerObserver = new MutationObserver(() => {
-        const fullscreen = player.classList.contains('ytp-fullscreen');
-        if (fullscreen === wasFullscreen) return;
-        wasFullscreen = fullscreen;
-        syncFullscreenChat(root);
-      });
-      fullscreenPlayerObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
-    }
-  }
   const hidden = Boolean(root && YOUTUBE_MOD.config.hideFullscreenChat && isFullscreenMode(root));
-  const wideRoot = hidden && (getChat(root) || root.hasAttribute('live-chat-present-and-expanded')) && !hasOtherFullscreenPanel(root) ? root : null;
-  if (hidden === fullscreenChatHidden && wideRoot === fullscreenWideRoot) return;
-  if (fullscreenWideRoot) fullscreenWideRoot.classList.remove('ytmod-fullscreen-wide');
+  if (hidden === fullscreenChatHidden) return;
   fullscreenChatHidden = hidden;
-  fullscreenWideRoot = wideRoot;
-  if (wideRoot) wideRoot.classList.add('ytmod-fullscreen-wide');
-  refreshPlayerSize();
+  refreshPlayerSize('fullscreen');
+};
+const chatDiagnostic = (label, extra = {}) => {
+  if (!YOUTUBE_MOD.config.debug) return;
+  YOUTUBE_MOD.debug('BUG-11', JSON.stringify({ t: Math.round(performance.now()), phase: label, x: window.scrollX, y: window.scrollY, ...extra }));
 };
 const moveChatNode = (parent, node, before) => {
   if (node === before || (node.parentNode === parent && node.nextSibling === before)) return;
@@ -70,17 +150,24 @@ const moveChatNode = (parent, node, before) => {
 };
 let chatMove = null;
 let resizeTimers = [];
+let resizeReason = null;
 // プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
-const refreshPlayerSize = () => {
+const refreshPlayerSize = (reason = 'chat-layout') => {
   resizeTimers.forEach(clearTimeout);
-  resizeTimers = [0, 180, 500].map(delay => setTimeout(() => window.dispatchEvent(new Event('resize')), delay));
+  resizeTimers = [];
+  resizeReason = reason;
+  resizeTimers = [0, 180, 500].map(delay => setTimeout(() => {
+    chatDiagnostic('resize:before', { delay, reason });
+    window.dispatchEvent(new Event('resize'));
+    chatDiagnostic('resize:after', { delay, reason });
+  }, delay));
 };
-const clearChatClasses = root => {
+const clearChatClasses = (root, resize = true) => {
   const wasWide = root.classList.contains('ytmod-theater-wide');
   root.classList.remove('ytmod-chat-layout', 'ytmod-theater-wide');
   root.style.removeProperty('--ytmod-chat-height');
   for (const el of root.querySelectorAll('.ytmod-chat-moved, .ytmod-empty-chat-panel')) el.classList.remove('ytmod-chat-moved', 'ytmod-empty-chat-panel');
-  if (wasWide) refreshPlayerSize();
+  if (wasWide && resize) refreshPlayerSize();
 };
 // 無効化・全画面・ページ離脱時だけ YouTube 側へ配置を返す。
 const restore_Chat = () => {
@@ -99,11 +186,23 @@ const restore_Chat = () => {
   moveChatNode(parent, container, before);
   refreshPlayerSize();
 };
-const move_Chat = ({ root }) => {
+const move_Chat = ({ root, state }) => {
+  // BUG-11: 新形式の通常モードはDOM移動のみでスクロールを防ぐ。
+  // シアターでは従来の拡幅とチャット配置を維持する。
+  const theater = isTheaterMode(root);
+  state.chatTeaserLayout ||= state.chatTeaserRequested || hasChatTeaser(root);
+  const nativeLayout = state.chatTeaserLayout && !theater;
+  if (nativeLayout) {
+    clearChatClasses(root, false);
+    if (resizeReason === 'chat-layout') {
+      resizeTimers.forEach(clearTimeout);
+      resizeTimers = [];
+      resizeReason = null;
+    }
+  }
   const chat = getChat(root);
   const container = chat?.closest('#chat-container') ?? chat;
   const destination = root.querySelector('#secondary-inner');
-  const theater = isTheaterMode(root);
   const fullscreen = isFullscreenMode(root);
   if (chatMove && (chatMove.root !== root || chatMove.container !== container || chatMove.destination !== destination || fullscreen)) restore_Chat();
   if (!chat || !container || !destination || fullscreen || container.contains(destination) || !YOUTUBE_MOD.visible(destination)) {
@@ -118,7 +217,15 @@ const move_Chat = ({ root }) => {
   if (!chatMove || (container.parentNode !== destination && container.parentNode)) {
     chatMove = { root, container, origin: container.parentNode, next: container.nextSibling, destination };
   }
-  if (wasMoved) moveChatNode(destination, container, destination.firstChild);
+  if (wasMoved) {
+    chatDiagnostic('move:before', { from: container.parentElement?.id, to: destination.id, theater });
+    moveChatNode(destination, container, destination.firstChild);
+    chatDiagnostic('move:after', { parent: container.parentElement?.id, theater });
+  }
+  if (nativeLayout) {
+    if (wasMoved) chatDiagnostic('layout:native-teaser');
+    return;
+  }
   root.classList.add('ytmod-chat-layout');
   container.classList.add('ytmod-chat-moved');
   const height = `${YOUTUBE_MOD.config.chatHeight}px`;
@@ -133,5 +240,8 @@ const move_Chat = ({ root }) => {
   if (panel) panel.classList.toggle('ytmod-empty-chat-panel', Boolean(theater && emptyPanel));
   const wide = theater && (!panel || emptyPanel);
   root.classList.toggle('ytmod-theater-wide', wide);
-  if (wasMoved || oldWide !== wide) refreshPlayerSize();
+  if (wasMoved || oldWide !== wide) {
+    chatDiagnostic('css:applied', { theater, wide });
+    refreshPlayerSize();
+  }
 };
