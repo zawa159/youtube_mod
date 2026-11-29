@@ -66,17 +66,26 @@ const saveTriggerOf = node => {
   const root = YOUTUBE_MOD.watchRoot(YOUTUBE_MOD.videoId(location.href));
   return root?.contains(button) ? button : null;
 };
-let lastSaveTrigger = null;
-let lastSaveTime = -Infinity;
+const SAVE_DIALOG = 'ytd-add-to-playlist-renderer';
+const SAVE_DIALOG_WRAPPER = 'tp-yt-paper-dialog, yt-dialog-view-model, [role="dialog"], dialog';
+let autoSave = null;
+const resolveAutoSave = () => {
+  if (!autoSave) return null;
+  if (!autoSave.popup) {
+    // ログイン要求など、保存先選択と識別できないダイアログには触れない。
+    const list = YOUTUBE_MOD.firstVisible(document, SAVE_DIALOG);
+    if (list) autoSave.popup = list.closest(SAVE_DIALOG_WRAPPER) ?? list;
+  }
+  return YOUTUBE_MOD.visible(autoSave.popup) ? autoSave.popup : null;
+};
 const openSaveDialog = trigger => {
   if (!YOUTUBE_MOD.config.openSaveDialog || saveTriggerOf(trigger) !== trigger ||
       getVisibleMenu() || getVisibleDialog() || triggerExpanded(trigger)) return;
-  // ダイアログ生成待ちの間に同じボタンを連打しない。
-  if (lastSaveTrigger === trigger && performance.now() - lastSaveTime < 500) return;
-  lastSaveTrigger = trigger;
-  lastSaveTime = performance.now();
-  // 保存先を選ぶダイアログなので、カーソルが外れても自動では閉じない。
+  if (autoSave && !autoSave.popup && performance.now() - autoSave.started < MENU_OPEN_TIMEOUT) return;
+  autoSave = { trigger, popup: null, started: performance.now(), dismissRequested: false };
+  // 保存先選択中は、別の対応ボタンに移るまで開いたままにする。
   trigger.click();
+  resolveAutoSave();
 };
 const insideMenu = (element, node) => Boolean(element && node instanceof Node && element.contains(node));
 const cancelMenuClose = () => { clearTimeout(menuCloseTimer); menuCloseTimer = null; };
@@ -110,22 +119,50 @@ const dismissAutoMenu = () => {
   // YouTubeの外側クリックによる閉鎖を利用する。実際のリンク等はクリックしない。
   // トリガーに明示的な展開状態がある場合は、閉じる操作を優先する。
   if (isSafeMenuTrigger(trigger) && YOUTUBE_MOD.visible(trigger) && triggerExpanded(trigger)) trigger.click();
-  if (YOUTUBE_MOD.visible(popup) && getVisibleMenu() === popup) {
-    const target = document.body;
-    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1 }));
-    if (YOUTUBE_MOD.visible(popup)) target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true, cancelable: true, button: 0, buttons: 1 }));
-    if (YOUTUBE_MOD.visible(popup)) target.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true, button: 0 }));
-  }
+  if (YOUTUBE_MOD.visible(popup) && getVisibleMenu() === popup) dismissFromOutside(popup);
+};
+const dismissFromOutside = popup => {
+  const target = document.body;
+  target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1 }));
+  if (YOUTUBE_MOD.visible(popup)) target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true, cancelable: true, button: 0, buttons: 1 }));
+  if (YOUTUBE_MOD.visible(popup)) target.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true, button: 0 }));
+};
+const dismissAutoSave = popup => {
+  if (autoSave.dismissRequested) return;
+  autoSave.dismissRequested = true;
+  const close = [...popup.querySelectorAll('button')].find(button => !button.disabled &&
+    button.getAttribute('aria-disabled') !== 'true' && YOUTUBE_MOD.visible(button) &&
+    /^(?:閉じる|キャンセル|close|cancel)$/i.test(YOUTUBE_MOD.normalize(button.getAttribute('aria-label') || button.textContent)));
+  if (close) close.click();
+  else if (popup instanceof HTMLDialogElement) popup.close();
+  else dismissFromOutside(popup);
 };
 const openNextHoveredMenu = (attempt = 0) => {
   menuSwitchTimer = null;
-  if (autoMenu || getVisibleDialog()) return;
+  if (autoMenu) return;
   const save = YOUTUBE_MOD.config.openSaveDialog && saveTriggerOf(hoveredMenuElement);
   const trigger = save || (YOUTUBE_MOD.config.openDropdown && menuTriggerOf(hoveredMenuElement));
   if (!trigger || !YOUTUBE_MOD.visible(trigger)) return;
-  // 閉じるアニメーション中に次のポップアップを開かない。
+  const retry = () => {
+    if (attempt < MENU_OPEN_TIMEOUT / 50) menuSwitchTimer = setTimeout(() => openNextHoveredMenu(attempt + 1), 50);
+  };
+  if (autoSave && autoSave.trigger !== trigger && YOUTUBE_MOD.config.openSaveDialog) {
+    const popup = resolveAutoSave();
+    if (popup) {
+      dismissAutoSave(popup);
+      retry();
+      return;
+    }
+    if (!autoSave.popup && performance.now() - autoSave.started < MENU_OPEN_TIMEOUT) {
+      retry();
+      return;
+    }
+    autoSave = null;
+  }
+  // 手動で開いたパネルや閉じるアニメーション中のパネルを上書きしない。
+  if (getVisibleDialog()) return;
   if (getVisibleMenu()) {
-    if (attempt < 8) menuSwitchTimer = setTimeout(() => openNextHoveredMenu(attempt + 1), 50);
+    retry();
     return;
   }
   if (save) openSaveDialog(save);
@@ -160,16 +197,10 @@ const updateHoveredMenu = node => {
 };
 const handleMenuMouseOver = event => {
   updateHoveredMenu(event.target);
-  if (autoMenu || menuSwitchTimer !== null || getVisibleDialog()) return;
+  if (autoMenu || menuSwitchTimer !== null) return;
   const save = YOUTUBE_MOD.config.openSaveDialog && saveTriggerOf(event.target);
-  if (save) {
-    if (!insideMenu(save, event.relatedTarget)) openSaveDialog(save);
-    return;
-  }
-  if (!YOUTUBE_MOD.config.openDropdown) return;
-  const trigger = menuTriggerOf(event.target);
-  if (!trigger || insideMenu(trigger, event.relatedTarget)) return;
-  openHoveredMenu(trigger);
+  const trigger = save || (YOUTUBE_MOD.config.openDropdown && menuTriggerOf(event.target));
+  if (trigger && !insideMenu(trigger, event.relatedTarget)) openNextHoveredMenu();
 };
 const handleMenuMouseOut = event => updateHoveredMenu(event.relatedTarget);
 const open_dropdown = () => {
@@ -177,9 +208,23 @@ const open_dropdown = () => {
   document.addEventListener('mouseover', handleMenuMouseOver, true);
   document.addEventListener('mouseout', handleMenuMouseOut, true);
   // 手動クリック・キーボード操作で開いたメニューは自動閉鎖の対象外とする。
-  document.addEventListener('click', event => { if (event.isTrusted) forgetAutoMenu(); }, true);
+  document.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    forgetAutoMenu();
+    if (!insideMenu(resolveAutoSave(), event.target)) autoSave = null;
+  }, true);
   document.addEventListener('keydown', event => { if (event.isTrusted) forgetAutoMenu(); }, true);
-  document.addEventListener('yt-navigate-finish', () => { forgetAutoMenu(); hoveredMenuElement = null; });
+  document.addEventListener('focusin', event => {
+    // 保存パネルの操作中に、対応する操作メニューへフォーカスが移ったときだけ切り替える。
+    if (!autoSave || menuSwitchTimer !== null || !menuTriggerOf(event.target)) return;
+    updateHoveredMenu(event.target);
+    openNextHoveredMenu();
+  }, true);
+  document.addEventListener('yt-navigate-finish', () => {
+    forgetAutoMenu();
+    autoSave = null;
+    hoveredMenuElement = null;
+  });
   window.addEventListener('blur', () => { hoveredMenuElement = null; scheduleMenuClose(); });
 };
 const disableAutoDropdown = () => {

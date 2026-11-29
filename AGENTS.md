@@ -1,0 +1,8 @@
+# youtube_mod の開発ルール
+
+作業前に [AddonPrograms の共通ルール](../AGENTS.md) を確認してください。
+
+- プロジェクトルートから `npm.cmd --prefix e2e test` を実行します。Node.js、既存の Python Playwright、実拡張の E2E を順に実行します。
+- 手動確認には `npm.cmd --prefix e2e run preview` を使用します。[手順](e2e/README.md)を参照してください。
+- 自動テストは模擬ページを使い、実サイトやログインに依存する項目は preview で確認します。
+- 配布用 ZIP には `e2e/` と `tests/` を含めません。依存関係、仮想環境、レポート、ブラウザプロファイルは Git 管理対象外です。

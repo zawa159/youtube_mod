@@ -1,0 +1,15 @@
+{
+  "name": "youtube-mod-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node run-tests.js",
+    "test:unit": "node --test ../tests/background.test.cjs",
+    "test:legacy": "node run-tests.js legacy",
+    "test:e2e": "playwright test",
+    "preview": "node preview.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

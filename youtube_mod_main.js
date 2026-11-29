@@ -12,6 +12,7 @@
 
   let initialized = false;
   let previousUrl = '';
+  let navigating = false;
   let previousVideo = null;
   let previousRoot = null;
   let state = newState();
@@ -28,6 +29,7 @@
     }
   }
   function clearRoot() {
+    windowFullscreen.clear();
     stopChatTeaserScrollGuard?.();
     restore_Chat();
     if (previousRoot) {
@@ -47,6 +49,7 @@
       previousVideo = id;
     }
     previousUrl = href;
+    navigating = false;
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());
     debug('画面遷移', href);
     return true;
@@ -57,7 +60,7 @@
     synchronizeUrl();
     if (previousVideo) {
       const root = watchRoot(previousVideo);
-      if (!root) return; // DOM生成待ち
+      if (!root) { windowFullscreen.clear(); return; } // DOM生成待ち
       if (previousRoot && root !== previousRoot) {
         clearRoot();
         // 同じ動画のDOMが再生成された場合のみ再適用。
@@ -68,6 +71,7 @@
         state.chatTeaserLayout = teaserLayout;
       }
       previousRoot = root;
+      if (config.windowFullscreen && !navigating) windowFullscreen.sync(root);
       syncFullscreenChat(root);
       if (!config.menuNewline) root.classList.remove('ytmod-menu-newline');
       if (!config.hiddenThanks) root.classList.remove('ytmod-hide-thanks');
@@ -87,6 +91,7 @@
     scheduled = setTimeout(executeFunctions, Math.max(0, MIN_INTERVAL - (performance.now() - lastRun)));
   }
   function initializePage() {
+    navigating = false;
     synchronizeUrl();
     for (const timer of retries) clearTimeout(timer);
     schedule();
@@ -94,7 +99,12 @@
     retries = [250, 1000, 3000].map(delay => setTimeout(schedule, delay));
   }
   function setupEventListeners() {
+    document.addEventListener('yt-navigate-start', () => {
+      navigating = true;
+      windowFullscreen.clear();
+    });
     document.addEventListener('yt-navigate-finish', initializePage);
+    window.addEventListener('pagehide', windowFullscreen.clear);
     document.addEventListener('yt-page-data-updated', schedule);
     window.addEventListener('popstate', initializePage);
     window.addEventListener('hashchange', initializePage);
@@ -144,6 +154,12 @@
       if (location.href !== previousUrl) { initializePage(); return; }
       const selector = previousVideo ? WATCH_RELEVANT : config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater() ? PLAYLIST_RELEVANT : null;
       if (selector && mutations.some(mutation => relatedMutation(mutation, selector))) schedule();
+      if (previousVideo && config.windowFullscreen && mutations.some(mutation =>
+        relatedMutation(mutation, '#movie_player, .ytp-right-controls, .ytp-fullscreen-button, video.html5-main-video'))) {
+        // 操作欄の複製で生じるイベント未登録のボタンを次の操作前に置き換える。
+        if (!navigating && previousRoot?.isConnected) windowFullscreen.sync(previousRoot);
+        schedule();
+      }
     });
     observer.observe(document.body, {
       childList: true,
@@ -170,6 +186,7 @@
       state.summaryRequested = config.summaryMode === 'always';
     }
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
+    if (old.windowFullscreen && !config.windowFullscreen) windowFullscreen.clear();
     if (!config.openChatReplays) stopChatTeaserScrollGuard?.();
     if (!old.openChatReplays && config.openChatReplays) { state.chatOpened = false; state.chatAttempt = null; state.chatTeaserRequested = false; }
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());
