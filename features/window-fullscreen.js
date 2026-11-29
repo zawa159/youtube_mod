@@ -4,6 +4,7 @@ const windowFullscreen = (() => {
   const activeClass = 'ytmod-window-fullscreen';
   const label = 'ウィンドウ内フルスクリーン';
   let button = null;
+  let buttonListener = null;
   let active = null;
 
   function updateButton(pressed) {
@@ -30,6 +31,8 @@ const windowFullscreen = (() => {
 
   function clear() {
     exit(false);
+    buttonListener?.abort();
+    buttonListener = null;
     button?.remove();
     button = null;
   }
@@ -57,6 +60,11 @@ const windowFullscreen = (() => {
 
     try {
       player.showPopover();
+      if (!player.matches(':popover-open')) {
+        YOUTUBE_MOD.debug('ウィンドウ内フルスクリーン: ポップオーバーが開かなかった');
+        exit(false);
+        return;
+      }
     } catch (error) {
       exit(false);
       YOUTUBE_MOD.warn('ウィンドウ内フルスクリーンを開始できませんでした:', error);
@@ -104,10 +112,15 @@ const windowFullscreen = (() => {
       button.setAttribute('aria-label', label);
       button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h18v14H3zM6 8h4m-4 0v4m12 4h-4m4 0v-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
       updateButton(false);
-      button.addEventListener('click', event => {
-        event.stopPropagation();
+      buttonListener = new AbortController();
+      window.addEventListener('click', event => {
+        if (!(event.target instanceof Element) || event.target.closest('.' + buttonClass) !== button ||
+            button.hidden) return;
+        // プレイヤー側の捕捉リスナーより先に、拡張ボタンだけを処理する。
+        event.preventDefault();
+        event.stopImmediatePropagation();
         toggle(root, player);
-      });
+      }, { capture: true, signal: buttonListener.signal });
       nativeButton.before(button);
     }
     if (button.hidden !== nativeFullscreen) button.hidden = nativeFullscreen;

@@ -222,3 +222,104 @@ test('既定では無効で、設定の保存・反映と最大化中の無効�
   await expect(watchPlayer(page)).not.toHaveAttribute('popover');
   await expect(page.locator('#chat')).toBeVisible();
 });
+
+test('プレイヤー側がクリックを捕捉する場合も拡張ボタンで最大化・解除できる', async ({ extension }) => {
+  await (await changeWindowFullscreen(extension, true)).close();
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  await expect(windowToggle(page)).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector('#movie_player').addEventListener('click', event => {
+      if (event.target.closest('.ytmod-window-fullscreen-button')) event.stopPropagation();
+    }, true);
+  });
+  await windowToggle(page).click();
+  await expectViewportPlayer(page);
+  await windowToggle(page).click();
+  await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+});
+
+test('標準全画面で非表示パネルのラッパーが予約するチャット幅を解除し、復元する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.locator('#chat')).toBeVisible();
+  await page.evaluate(() => {
+    document.body.dataset.nativeRoot = 'html';
+    document.querySelector('ytd-watch-flexy').insertAdjacentHTML('afterbegin',
+      '<div id="panels-full-bleed-container"><div id="panels">' +
+      '<ytd-engagement-panel-section-list-renderer visibility="ENGAGEMENT_PANEL_VISIBILITY_HIDDEN">' +
+      '<div>非表示パネルの内容</div></ytd-engagement-panel-section-list-renderer></div>' +
+      '<div id="playlist" hidden></div></div>');
+    document.querySelector('#panels-full-bleed-container').prepend(document.querySelector('#chat'));
+  });
+  await page.addStyleTag({ content: [
+    'html:fullscreen #fixture-player-slot {width:calc(100vw - 320px)}',
+    'html:fullscreen #movie_player {width:100%;height:100vh}',
+    'html:fullscreen #panels-full-bleed-container {position:fixed;right:0;top:0;width:320px;height:100vh}',
+  ].join('\n') });
+  const original = await watchPlayer(page).boundingBox();
+  await page.getByRole('button', { name: '標準フルスクリーン' }).click();
+  await expect(page.locator('html:fullscreen')).toHaveCount(1);
+  await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+  await expect(page.locator('#panels-full-bleed-container')).toBeHidden();
+  await expect.poll(() => watchPlayer(page).evaluate(node => Math.round(node.getBoundingClientRect().right - innerWidth))).toBe(0);
+  await expect(watchPlayer(page).locator('video')).toHaveCSS('object-fit', 'contain');
+
+  const panel = page.locator('#panels ytd-engagement-panel-section-list-renderer');
+  await panel.evaluate(node => node.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'));
+  await expect(page.locator('#panels-full-bleed-container')).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(page.locator('#chat')).toBeHidden();
+  await panel.evaluate(node => node.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN'));
+  await expect(page.locator('#panels-full-bleed-container')).toBeHidden();
+
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(page.locator('#chat')).toBeVisible();
+  await expect.poll(() => watchPlayer(page).boundingBox()).toEqual(original);
+});
+
+test('ホバーで開いた操作パネルと保存パネルを往復し、シアターを維持する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.locator('#chat')).toBeVisible();
+  await page.evaluate(() => {
+    const root = document.querySelector('ytd-watch-flexy');
+    root.setAttribute('theater', '');
+    root.querySelector('ytd-watch-metadata').insertAdjacentHTML('afterbegin',
+      '<div id="actions"><ytd-menu-renderer><button class="dropdown-trigger" aria-expanded="false" aria-label="その他の操作">操作</button></ytd-menu-renderer>' +
+      '<button aria-label="再生リストに保存">保存</button></div>');
+    document.body.insertAdjacentHTML('beforeend',
+      '<ytd-popup-container><ytd-menu-popup-renderer hidden>操作項目</ytd-menu-popup-renderer>' +
+      '<tp-yt-paper-dialog hidden><ytd-add-to-playlist-renderer><button aria-label="閉じる">閉じる</button></ytd-add-to-playlist-renderer></tp-yt-paper-dialog></ytd-popup-container>');
+    const action = root.querySelector('.dropdown-trigger');
+    const save = root.querySelector('#actions > button');
+    const menu = document.querySelector('ytd-menu-popup-renderer');
+    const dialog = document.querySelector('tp-yt-paper-dialog');
+    action.onclick = () => {
+      if (!dialog.hidden) return;
+      menu.hidden = !menu.hidden;
+      action.setAttribute('aria-expanded', String(!menu.hidden));
+    };
+    save.onclick = () => {
+      if (!menu.hidden) return;
+      setTimeout(() => { dialog.hidden = false; }, 100);
+    };
+    dialog.querySelector('button').onclick = () => setTimeout(() => { dialog.hidden = true; }, 100);
+  });
+  await page.addStyleTag({ content:
+    'ytd-menu-popup-renderer, tp-yt-paper-dialog {position:fixed;top:20px;right:20px;display:block} [hidden] {display:none!important}' });
+  const action = page.getByRole('button', { name: 'その他の操作' });
+  const save = page.getByRole('button', { name: '再生リストに保存' });
+  const menu = page.locator('ytd-menu-popup-renderer');
+  const dialog = page.locator('tp-yt-paper-dialog');
+  await action.hover();
+  await expect(menu).toBeVisible();
+  await save.hover();
+  await expect(menu).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await action.hover();
+  await expect(dialog).toBeHidden();
+  await expect(menu).toBeVisible();
+  await expect(page.locator('ytd-watch-flexy')).toHaveAttribute('theater', '');
+  await expect(page.locator(':fullscreen')).toHaveCount(0);
+});

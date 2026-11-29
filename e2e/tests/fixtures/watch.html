@@ -54,7 +54,7 @@
     if (event.target.closest('.ytp-size-button')) {
       player.closest('ytd-watch-flexy').toggleAttribute('theater');
     } else if (event.target.closest('.ytp-fullscreen-button')) {
-      player.requestFullscreen();
+      (document.body.dataset.nativeRoot === "html" ? document.documentElement : player).requestFullscreen();
     } else if (event.target.closest('#fixture-play')) {
       player.dataset.playClicks = Number(player.dataset.playClicks || 0) + 1;
     }
