@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>模擬 YouTube 動画</title>
+<style>
+  body { margin: 0; min-height: 3000px; }
+  ytd-watch-flexy, ytd-watch-metadata, yt-video-metadata-carousel-view-model,
+  yt-carousel-item-view-model, ytd-live-chat-frame { display: block; }
+
+  #fixture-player-slot { height: 340px; }
+  #movie_player { position: relative; width: 560px; height: 315px; background: #222; }
+  ytd-watch-flexy[theater] #movie_player { width: 740px; }
+  .html5-video-container, .html5-main-video { width: 100%; height: 100%; }
+  .ytp-chrome-bottom { display: flex; justify-content: space-between; position: absolute; left: 12px; bottom: 8px; width: calc(100% - 24px); }
+  .ytp-button { width: 52px; height: 34px; }
+</style>
+<ytd-watch-flexy video-id="abcdefghijk">
+
+  <div id="fixture-player-slot">
+    <div id="movie_player">
+      <div class="html5-video-container"><video class="html5-main-video"></video></div>
+      <div class="ytp-chrome-bottom">
+        <button class="ytp-button" id="fixture-play">再生</button>
+        <div class="ytp-right-controls">
+          <button class="ytp-button ytp-size-button">シアター切替</button>
+          <button class="ytp-button ytp-fullscreen-button">標準フルスクリーン</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div style="height: 900px">動画</div>
+  <ytd-watch-metadata>
+    <div id="top-row">
+      <ytd-button-renderer id="thanks"><button aria-label="Thanks">Thanks</button></ytd-button-renderer>
+    </div>
+    <div id="teaser-carousel">
+      <yt-video-metadata-carousel-view-model role="button" aria-label="チャットのリプレイ">
+        <yt-carousel-item-view-model><button id="teaser">パネルを開く</button></yt-carousel-item-view-model>
+      </yt-video-metadata-carousel-view-model>
+    </div>
+  </ytd-watch-metadata>
+  <div id="secondary-inner"></div>
+</ytd-watch-flexy>
+<script>
+  const teaser = document.querySelector('#teaser');
+  teaser.addEventListener('click', () => {
+    document.querySelector('#secondary-inner').innerHTML = '<ytd-live-chat-frame id="chat">チャット</ytd-live-chat-frame>';
+    window.scrollTo(0, 1200);
+    document.body.dataset.scrollAfterOpening = String(scrollY);
+  });
+
+  document.addEventListener('click', event => {
+    const player = document.querySelector('#movie_player');
+    if (event.target.closest('.ytp-size-button')) {
+      player.closest('ytd-watch-flexy').toggleAttribute('theater');
+    } else if (event.target.closest('.ytp-fullscreen-button')) {
+      player.requestFullscreen();
+    } else if (event.target.closest('#fixture-play')) {
+      player.dataset.playClicks = Number(player.dataset.playClicks || 0) + 1;
+    }
+  });
+</script>
+</html>

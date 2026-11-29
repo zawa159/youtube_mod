@@ -30,6 +30,7 @@
         "features/description.js",
         "features/chat.js",
         "features/playlist.js",
+        "features/window-fullscreen.js",
         "youtube_mod_main.js"
       ]
     },

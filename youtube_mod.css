@@ -180,3 +180,50 @@ html.ytmod-chat-scroll-lock > body {
   box-sizing: border-box !important;
   overflow: clip !important;
 }
+
+/* Window fullscreen is local to the player; do not change the watch layout. */
+#movie_player .ytmod-window-fullscreen-button[hidden] { display: none !important; }
+#movie_player .ytmod-window-fullscreen-button svg {
+  width: 55%;
+  height: 55%;
+  vertical-align: middle;
+}
+#movie_player .ytmod-window-fullscreen-button[aria-pressed="true"] { color: #fff; }
+
+html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen:popover-open {
+  position: fixed !important;
+  inset: 0 !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: #000;
+  overflow: hidden;
+}
+#movie_player.ytmod-window-fullscreen::backdrop { background: #000; }
+
+html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen .html5-video-container {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen .html5-video-container > video.html5-main-video {
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  object-position: center !important;
+}
+html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen .ytp-chrome-bottom {
+  width: auto !important;
+  left: 12px !important;
+  right: 12px !important;
+}

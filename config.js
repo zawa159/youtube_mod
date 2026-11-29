@@ -12,6 +12,7 @@ const YOUTUBE_MOD_DEFAULTS = Object.freeze({
   openDropdown: true,           // マウスオーバーでメニューを開く
   openSaveDialog: true,         // 動画ページの保存先選択をマウスオーバーで開く
   watchLaterRemoveButton: false, // 後で見るの削除メニューを開く補助ボタン（試験機能）
+  windowFullscreen: false,      // 動画プレイヤーにウィンドウ内最大化ボタンを追加
   debug: false                  // 開発用ログ
 });
 
