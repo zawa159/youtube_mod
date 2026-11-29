@@ -110,6 +110,7 @@ const windowFullscreen = (() => {
       button.type = 'button';
       button.className = 'ytp-button ' + buttonClass;
       button.setAttribute('aria-label', label);
+      button.setAttribute('aria-keyshortcuts', 'Shift+F');
       button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h18v14H3zM6 8h4m-4 0v4m12 4h-4m4 0v-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
       updateButton(false);
       buttonListener = new AbortController();
@@ -120,6 +121,17 @@ const windowFullscreen = (() => {
         event.preventDefault();
         event.stopImmediatePropagation();
         toggle(root, player);
+      }, { capture: true, signal: buttonListener.signal });
+      window.addEventListener('keydown', event => {
+        if (!event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'f' ||
+            event.isComposing || event.keyCode === 229) return;
+        if (event.composedPath().some(node => node instanceof HTMLElement &&
+            (node.isContentEditable || node.matches('input, textarea, select, [role="textbox"], [role="searchbox"], [role="combobox"]')))) return;
+        if (!button.isConnected || YOUTUBE_MOD.watchRoot(YOUTUBE_MOD.videoId(location.href)) !== root) return;
+        // YouTube 側に Shift+F を渡さず、押し続けた場合は表示を維持する。
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat && !button.hidden) toggle(root, player);
       }, { capture: true, signal: buttonListener.signal });
       nativeButton.before(button);
     }

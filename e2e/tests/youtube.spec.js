@@ -179,6 +179,127 @@ test('標準フルスクリーンへ切り替え、終了後はウィンドウ�
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('Shift+F で開閉し、長押しと標準の F キーを区別する', async ({ extension }) => {
+  await (await changeWindowFullscreen(extension, true)).close();
+  const page = await extension.context.newPage();
+  await page.addInitScript(() => {
+    // Shift の有無に関係なく F を受け取るプレイヤー側の処理を模擬する。
+    document.addEventListener('keydown', event => {
+      if (event.key.toLowerCase() !== 'f') return;
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else void document.querySelector('#movie_player').requestFullscreen();
+    }, true);
+  });
+  await page.goto(watchUrl);
+  const player = watchPlayer(page);
+  const toggle = windowToggle(page);
+  await expect(toggle).toBeVisible();
+  await page.keyboard.press('Shift+F');
+  await expectViewportPlayer(page);
+  await expect(toggle).toHaveAttribute('aria-keyshortcuts', 'Shift+F');
+  await page.keyboard.press('Shift+F');
+  await expect(player).not.toHaveAttribute('popover');
+
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('KeyF');
+  await expectViewportPlayer(page);
+  await page.keyboard.down('KeyF'); // Playwright は同じキーの2回目以降を repeat として送る。
+  await expectViewportPlayer(page);
+  await page.keyboard.up('KeyF');
+  await page.keyboard.up('Shift');
+  await toggle.click();
+  await expect(player).not.toHaveAttribute('popover');
+
+  await page.keyboard.press('Shift+F');
+  await expectViewportPlayer(page);
+  await page.keyboard.press('Escape');
+  await expect(player).not.toHaveAttribute('popover');
+  await page.keyboard.press('f');
+  await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
+  await expect(toggle).toBeHidden();
+  await page.keyboard.press('Shift+F');
+  await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
+  await expect(player).not.toHaveAttribute('popover');
+  await page.keyboard.press('f');
+  await expect(page.locator(':fullscreen')).toHaveCount(0);
+});
+
+test('Shift+F は文字入力、IME 変換、他の修飾キーの操作を妨げない', async ({ extension }) => {
+  await (await changeWindowFullscreen(extension, true)).close();
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  await expect(windowToggle(page)).toBeVisible();
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('afterbegin', `
+      <input aria-label="動画検索" type="search">
+      <textarea aria-label="コメント"></textarea>
+      <div aria-label="チャット" role="textbox" contenteditable></div>
+      <div id="search-host"></div>
+    `);
+    document.querySelector('#search-host').attachShadow({ mode: 'open' }).innerHTML =
+      '<input aria-label="シャドウ内の検索">';
+  });
+  for (const label of ['動画検索', 'コメント', 'シャドウ内の検索']) {
+    const input = page.getByLabel(label);
+    await input.focus();
+    await page.keyboard.press('Shift+F');
+    await expect(input).toHaveValue('F');
+  }
+  const chat = page.getByRole('textbox', { name: 'チャット' });
+  await chat.focus();
+  await page.keyboard.press('Shift+F');
+  await expect(chat).toHaveText('F');
+  const forwarded = await page.evaluate(() => {
+    document.activeElement.blur();
+    return [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]
+      .map(options => document.body.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'F', shiftKey: true, bubbles: true, cancelable: true, ...options
+      })));
+  });
+  expect(forwarded).toEqual([true, true, true, true, true]);
+  await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+});
+
+test('Shift+F は SPA 遷移と設定変更後も有効な視聴ページでのみ動作する', async ({ extension }) => {
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  const player = watchPlayer(page);
+  const toggle = windowToggle(page);
+  await expect(page.locator('#chat')).toBeVisible();
+  await page.keyboard.press('Shift+F');
+  await expect(player).not.toHaveAttribute('popover');
+
+  await (await changeWindowFullscreen(extension, true)).close();
+  await expect(toggle).toBeVisible();
+  for (const id of ['lmnopqrstuv', 'wxyz1234567']) {
+    await page.keyboard.press('Shift+F');
+    await expectViewportPlayer(page);
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('yt-navigate-start'));
+      history.pushState(null, '', '/');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await expect(toggle).toHaveCount(0);
+    await page.keyboard.press('Shift+F');
+    await expect(player).not.toHaveAttribute('popover');
+
+    await page.evaluate(nextId => {
+      history.pushState(null, '', '/watch?v=' + nextId);
+      document.querySelector('ytd-watch-flexy').setAttribute('video-id', nextId);
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    }, id);
+    await expect(toggle).toHaveCount(1);
+    await page.keyboard.press('Shift+F');
+    await expectViewportPlayer(page);
+    await page.keyboard.press('Shift+F');
+    await expect(player).not.toHaveAttribute('popover');
+  }
+  await (await changeWindowFullscreen(extension, false)).close();
+  await expect(toggle).toHaveCount(0);
+  await page.keyboard.press('Shift+F');
+  await expect(player).not.toHaveAttribute('popover');
+});
+
 test('SPA遷移と操作欄再生成後に最大化状態を残さず、ボタンを一つだけ表示する', async ({ extension }) => {
   await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
@@ -257,6 +378,8 @@ test('標準全画面で非表示パネルのラッパーが予約するチャ�
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   await expect(page.locator('#chat')).toBeVisible();
+  // 自動チャット展開のスクロール抑止が解除されてから、通常時の座標を測る。
+  await expect(page.locator('html')).not.toHaveClass(/ytmod-chat-scroll-guard/);
   await page.evaluate(() => {
     document.body.dataset.nativeRoot = 'html';
     document.querySelector('ytd-watch-flexy').insertAdjacentHTML('afterbegin',
