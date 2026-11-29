@@ -179,6 +179,80 @@ test('標準フルスクリーンへ切り替え、終了後はウィンドウ�
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する', async ({ extension }) => {
+  await (await changeWindowFullscreen(extension, true)).close();
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  const toggle = windowToggle(page);
+  await expect(toggle).toBeVisible();
+  await page.evaluate(() => {
+    // Flow Chat 0.1.3 が生成する1行、2行、ステッカーの構造を模擬する。
+    const container = document.querySelector('#movie_player .html5-video-container');
+    container.insertAdjacentHTML('beforeend', `
+      <div class="ylcf-flow-message" id="flow-one-line" style="position:absolute;left:0;top:24px;width:200px;line-height:32px">
+        <span id="flow-author">投稿者</span><span>:</span><span data-flow-body style="display:inline-block">コメント 😀</span>
+      </div>
+      <div class="ylcf-flow-message" id="flow-super-chat">
+        <img alt="投稿者アイコン"><div><span>投稿者と金額</span><span data-flow-body>スーパーチャット</span></div>
+      </div>
+      <div class="ylcf-flow-message" id="flow-sticker">
+        <div><span>投稿者</span><span id="flow-sticker-amount">金額</span></div><img alt="ステッカー">
+      </div>
+      <span id="fixture-other-overlay">ほかの表示</span>
+    `);
+    document.querySelector('#flow-one-line').animate([
+      { transform: 'translateX(600px)' }, { transform: 'translateX(-200px)' }
+    ], { duration: 5000 }).pause();
+  });
+
+  const body = page.locator('#flow-one-line [data-flow-body]');
+  const paidBody = page.locator('#flow-super-chat [data-flow-body]');
+  const layout = () => page.locator('#flow-one-line').evaluate(message => {
+    const style = getComputedStyle(message);
+    const { effect } = message.getAnimations()[0];
+    return {
+      width: message.offsetWidth, height: message.offsetHeight, top: style.top, lineHeight: style.lineHeight,
+      duration: effect.getTiming().duration, positions: effect.getKeyframes().map(frame => frame.transform)
+    };
+  });
+
+  await expect(body).toHaveCSS('scale', 'none');
+  await expect(paidBody).toHaveCSS('scale', 'none');
+  const originalLayout = await layout();
+  const originalTextWidth = await body.evaluate(node => node.getBoundingClientRect().width);
+  await toggle.click();
+  await expectViewportPlayer(page);
+  await expect(body).toHaveCSS('scale', '0.8');
+  await expect(paidBody).toHaveCSS('scale', '0.8');
+  for (const selector of ['#flow-author', '#flow-sticker-amount', '#fixture-other-overlay']) {
+    await expect(page.locator(selector)).toHaveCSS('scale', 'none');
+  }
+  expect(await layout()).toEqual(originalLayout);
+  expect(await body.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(originalTextWidth * 0.8, 2);
+  await page.locator('#flow-one-line').evaluate(message => {
+    const newMessage = message.cloneNode(true);
+    newMessage.id = 'flow-new';
+    newMessage.firstElementChild.removeAttribute('id');
+    message.after(newMessage);
+  });
+  await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.8');
+
+  await page.keyboard.press('Escape');
+  await expect(body).toHaveCSS('scale', 'none');
+  await expect(paidBody).toHaveCSS('scale', 'none');
+  await page.getByRole('button', { name: 'シアター切替' }).click();
+  await expect(page.locator('ytd-watch-flexy')).toHaveAttribute('theater', '');
+  await expect(body).toHaveCSS('scale', 'none');
+
+  await toggle.click();
+  await expectViewportPlayer(page);
+  await expect(body).toHaveCSS('scale', '0.8');
+  await page.getByRole('button', { name: '標準フルスクリーン' }).click();
+  await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
+  await expect(body).toHaveCSS('scale', 'none');
+  await expect(paidBody).toHaveCSS('scale', 'none');
+});
+
 test('Shift+F で開閉し、長押しと標準の F キーを区別する', async ({ extension }) => {
   await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
