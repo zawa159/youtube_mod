@@ -40,7 +40,8 @@ const test = base.extend({
 });
 
 test('実際の設定画面がストレージへ保存し、動画ページにも変更を反映する', async ({ extension: { context, worker } }) => {
-  expect(await worker.evaluate(() => chrome.runtime.getManifest().name)).toBe('Youtube_mod');
+  const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+  expect(manifest.name).toBe('Youtube_mod');
   const page = await context.newPage();
   await page.goto(watchUrl);
   const thanks = page.getByRole('button', { name: 'Thanks', includeHidden: true });
@@ -49,6 +50,7 @@ test('実際の設定画面がストレージへ保存し、動画ページに�
 
   const popup = await context.newPage();
   await popup.goto(popupUrl(worker));
+  await expect(popup.locator('#version')).toHaveText('v' + (manifest.version_name || manifest.version));
   const setting = popup.locator('[name="hiddenThanks"]');
   await expect(setting).toBeEnabled();
   await expect(setting).toBeChecked();
@@ -95,6 +97,16 @@ async function expectViewportPlayer(page) {
   expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
 }
 
+async function expectCenteredWindowIcon(toggle) {
+  await expect.poll(() => toggle.evaluate(button => {
+    const control = button.getBoundingClientRect();
+    const icon = button.querySelector('svg').getBoundingClientRect();
+    const dx = icon.x + icon.width / 2 - (control.x + control.width / 2);
+    const dy = icon.y + icon.height / 2 - (control.y + control.height / 2);
+    return Math.max(Math.abs(dx), Math.abs(dy));
+  })).toBeLessThan(1);
+}
+
 test('通常モードで同じプレイヤーを最大化し、ボタンと Escape で復元する', async ({ extension }) => {
   const popup = await changeWindowFullscreen(extension, true);
   await popup.close();
@@ -106,10 +118,12 @@ test('通常モードで同じプレイヤーを最大化し、ボタンと Esca
   await expect(page.locator('#chat')).toBeVisible();
   const original = await player.boundingBox();
   const originalVideo = await player.locator('video').elementHandle();
+  await expectCenteredWindowIcon(toggle);
 
   await toggle.click();
   await expectViewportPlayer(page);
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expectCenteredWindowIcon(toggle);
   expect(await originalVideo.evaluate(node => node === document.querySelector('#movie_player video'))).toBe(true);
   await player.getByRole('button', { name: '再生' }).click();
   await expect(player).toHaveAttribute('data-play-clicks', '1');

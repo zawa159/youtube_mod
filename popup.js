@@ -35,7 +35,8 @@ form.addEventListener('change', event => {
 });
 reset.addEventListener('click', () => save(YOUTUBE_MOD_DEFAULTS));
 setDisabled(true);
-document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
+const manifest = chrome.runtime.getManifest();
+document.getElementById('version').textContent = 'v' + (manifest.version_name || manifest.version);
 chrome.storage.local.get(YOUTUBE_MOD_SETTINGS_KEY).then(result => {
   settings = normalizeYoutubeModSettings(result[YOUTUBE_MOD_SETTINGS_KEY]);
   render(); setDisabled(false);

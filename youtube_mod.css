@@ -189,10 +189,13 @@ html.ytmod-chat-scroll-lock > body {
 
 /* Window fullscreen is local to the player; do not change the watch layout. */
 #movie_player .ytmod-window-fullscreen-button[hidden] { display: none !important; }
+#movie_player .ytmod-window-fullscreen-button { position: relative; }
 #movie_player .ytmod-window-fullscreen-button svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
   width: 55%;
   height: 55%;
-  vertical-align: middle;
 }
 #movie_player .ytmod-window-fullscreen-button[aria-pressed="true"] { color: #fff; }
 
