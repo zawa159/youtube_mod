@@ -34,6 +34,8 @@ npm.cmd --prefix e2e test
 
 ## preview と実サイト確認
 
+通常の Google Chrome に専用プロファイルを作成して実サイトを確認する場合は、[実サイトテスト手順](REAL_SITE.md) を参照してください。preview は従来の Chromium と専用プロファイルで起動します。
+
 ~~~powershell
 npm.cmd --prefix e2e run preview
 npm.cmd --prefix e2e run preview -- 'https://www.youtube.com/watch?v=動画ID'

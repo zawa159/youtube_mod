@@ -7,7 +7,10 @@
     "test:unit": "node --test ../tests/background.test.cjs",
     "test:legacy": "node run-tests.js legacy",
     "test:e2e": "playwright test",
-    "preview": "node preview.js"
+    "preview": "node preview.js",
+    "real-site:open": "node real-site.js open",
+    "real-site:check": "node real-site-check.js",
+    "real-site:inspect": "node real-site.js inspect"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"

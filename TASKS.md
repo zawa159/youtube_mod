@@ -5,6 +5,9 @@
 - [x] 既存 Node.js テストと Python Playwright 11本の実行環境を確認し、再実行手順を整備
 - [x] 実拡張を読み込む Playwright E2E と専用プロファイルの preview を追加
 - [x] 自動確認と実サイトでの手動確認の範囲を文書化
+- [x] 通常の Google Chrome を専用プロファイルで起動・終了するコマンドと、模擬 E2E から独立したオフライン検証を整備。開発版 1.3.0 (dev) でクリック、DOM・JavaScript、PNG・WebM の保存、再起動後の模擬データ保持を確認。
+- [x] 既存の Node.js 1件、Python Playwright 11本、Playwright E2E 22件が通過。
+- [ ] テスト専用アカウントでの初回手動ログイン後、実際の動画ページでの拡張の動作と、Chrome 再起動後のログイン・拡張の保持を確認する。実サイトでの自動調査は YouTube の事前の書面による許可を確認できた場合に行う。[実サイトテスト手順](e2e/REAL_SITE.md)
 
 ## 残課題と推奨順序
 
