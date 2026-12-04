@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Youtube_mod",
   "author": "zawa159",
-  "version": "1.2.0",
-  "version_name": "1.2.0",
+  "version": "1.2.0.1",
+  "version_name": "1.2.0.1 (dev)",
   "description": "YouTubeの拡張機能",
   "permissions": [
     "contextMenus",

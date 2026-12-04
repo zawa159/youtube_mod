@@ -21,13 +21,15 @@ with sync_playwright() as p:
         for id in ['saved','share','outsideSave','linkSave']: page.locator('#'+id).hover()
         assert page.evaluate('window.other')==0
         page.locator('#save').hover();page.locator('ytd-add-to-playlist-renderer').wait_for(state='visible')
-        page.locator('#outside').hover();page.wait_for_timeout(500)
+        page.mouse.move(170, 100);page.wait_for_timeout(100)
+        page.locator('#wl').hover();page.wait_for_timeout(500)
         assert page.locator('ytd-add-to-playlist-renderer').is_visible()
         page.locator('#wl').check();assert page.locator('#wl').is_checked()
-        page.locator('#close').click();assert page.locator('ytd-add-to-playlist-renderer').is_hidden()
+        page.locator('#outside').hover()
+        page.locator('ytd-add-to-playlist-renderer').wait_for(state='hidden')
         page.evaluate('window.changeSettings({openSaveDialog:false,moveChat:false})');page.locator('#save').hover();page.wait_for_timeout(200);assert page.evaluate('window.saves')==1
         page.evaluate('window.changeSettings({openSaveDialog:true,openDropdown:false,moveChat:false})');page.locator('#outside').hover();page.locator('#save').hover();page.wait_for_function('window.saves===2')
-        print('PASS: 保存のみホバー、誤クリック防止、選択中の維持、独立ON/OFF')
+        print('PASS: 保存のみホバー、誤クリック防止、選択中の維持、範囲外で閉鎖、独立ON/OFF')
         # 先に iframe が表示され、遅れて展開ボタンが生成されるケース。
         page.evaluate('window.addToggle()');page.wait_for_function('window.chatClicks===1');page.wait_for_timeout(1800);assert page.evaluate('window.chatClicks')==1
         # 手動で閉じた後は再展開しない。

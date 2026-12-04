@@ -534,3 +534,218 @@ test('ホバーで開いた操作パネルと保存パネルを往復し、シ�
   await expect(page.locator('ytd-watch-flexy')).toHaveAttribute('theater', '');
   await expect(page.locator(':fullscreen')).toHaveCount(0);
 });
+
+async function savePanelPage(context, options = {}) {
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.locator('#thanks')).toBeHidden();
+  await page.evaluate(({ theater = false, openDelay = 80, replaceOnClose = false } = {}) => {
+    const root = document.querySelector('ytd-watch-flexy');
+    root.toggleAttribute('theater', theater);
+    root.querySelector('ytd-watch-metadata').insertAdjacentHTML('afterbegin', `
+      <div id="actions">
+        <ytd-menu-renderer><button class="dropdown-trigger" aria-expanded="false" aria-label="その他の操作">操作</button></ytd-menu-renderer>
+        <button aria-label="再生リストに保存">保存</button>
+      </div>`);
+    document.body.insertAdjacentHTML('beforeend', `
+      <style>
+        #actions { position: fixed; top: 80px; left: 20px; display: flex; gap: 96px; }
+        #actions button { width: 90px; height: 40px; }
+        [hidden] { display: none !important; }
+        ytd-menu-popup-renderer { position: fixed; top: 124px; left: 20px; display: block; background: white; }
+        tp-yt-iron-overlay-backdrop { position: fixed; inset: 0; display: block; z-index: 10; background: #0003; }
+        tp-yt-paper-dialog { position: fixed; top: 164px; left: 215px; display: block; z-index: 11; background: white; padding: 16px; }
+      </style>
+      <ytd-popup-container>
+        <ytd-menu-popup-renderer hidden>操作項目</ytd-menu-popup-renderer>
+        <tp-yt-iron-overlay-backdrop hidden></tp-yt-iron-overlay-backdrop>
+      </ytd-popup-container>`);
+    const actions = root.querySelector('#actions');
+    const popups = document.querySelector('ytd-popup-container');
+    const menu = popups.querySelector('ytd-menu-popup-renderer');
+    const backdrop = popups.querySelector('tp-yt-iron-overlay-backdrop');
+    const dialogTag = 'tp-yt-paper-dialog';
+    const currentDialog = () => popups.querySelector(dialogTag);
+    const events = window.panelEvents = [];
+    let showTimer;
+    let hideTimer;
+    let backdropTimer;
+
+    function showDialog() {
+      popups.insertAdjacentHTML('beforeend', `
+        <tp-yt-paper-dialog role="dialog" aria-modal="true">
+          <ytd-add-to-playlist-renderer>
+            <label><input type="checkbox">後で見る</label>
+            <button aria-label="閉じる">×</button>
+          </ytd-add-to-playlist-renderer>
+        </tp-yt-paper-dialog>`);
+      backdrop.hidden = false;
+      backdrop.classList.add('opened');
+      currentDialog().querySelector('input').focus();
+    }
+    actions.addEventListener('click', event => {
+      const action = event.target.closest('.dropdown-trigger');
+      if (action) {
+        if (currentDialog() || !backdrop.hidden) { events.push('blocked'); return; }
+        menu.hidden = !menu.hidden;
+        action.setAttribute('aria-expanded', String(!menu.hidden));
+        events.push(menu.hidden ? 'menu-close' : 'menu-open');
+      } else if (event.target.closest('button[aria-label="再生リストに保存"]')) {
+        if (!menu.hidden || currentDialog() || !backdrop.hidden) { events.push('blocked'); return; }
+        events.push('save-open');
+        showTimer = setTimeout(showDialog, openDelay);
+      }
+    });
+    popups.addEventListener('click', event => {
+      if (!event.target.closest('button[aria-label="閉じる"]')) return;
+      events.push('save-close');
+      const dialog = currentDialog();
+      if (replaceOnClose && !dialog.hasAttribute('data-replaced')) {
+        const list = dialog.querySelector('ytd-add-to-playlist-renderer');
+        list.replaceWith(list.cloneNode(true));
+        dialog.setAttribute('data-replaced', '');
+        return;
+      }
+      const finishClose = () => {
+        hideTimer = setTimeout(() => {
+          currentDialog()?.remove();
+          // ダイアログ本体より遅れて背面のヒットテストが戻る。
+          backdrop.classList.remove('opened');
+          backdropTimer = setTimeout(() => { backdrop.hidden = true; }, 140);
+        }, 120);
+      };
+      if (replaceOnClose) window.finishSaveClose = finishClose;
+      else finishClose();
+    });
+    window.changePanelVideo = () => {
+      document.dispatchEvent(new Event('yt-navigate-start'));
+      clearTimeout(showTimer);
+      clearTimeout(hideTimer);
+      clearTimeout(backdropTimer);
+      menu.hidden = true;
+      backdrop.hidden = true;
+      currentDialog()?.remove();
+      actions.replaceChildren(...[...actions.children].map(child => child.cloneNode(true)));
+      const action = actions.querySelector('.dropdown-trigger');
+      action.setAttribute('aria-expanded', 'false');
+      history.pushState(null, '', '/watch?v=lmnopqrstuv');
+      root.setAttribute('video-id', 'lmnopqrstuv');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    };
+  }, options);
+  const action = page.getByRole('button', { name: 'その他の操作' });
+  const save = page.getByRole('button', { name: '再生リストに保存' });
+  const menu = page.locator('ytd-menu-popup-renderer');
+  const dialog = page.locator('tp-yt-paper-dialog');
+  // モーダル表示中は背面のボタン座標へ移動しても、イベントの対象は背面オーバーレイになる。
+  const moveTo = async locator => {
+    const box = await locator.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const events = () => page.evaluate(() => window.panelEvents);
+  return { page, root: page.locator('ytd-watch-flexy'), action, save, menu, dialog, moveTo, events };
+}
+
+test('保存パネルは移動と保存先の選択を許し、範囲外に出ると自動で閉じる', async ({ extension: { context } }) => {
+  const { page, save, dialog, events } = await savePanelPage(context);
+  await save.hover();
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(450);
+  await expect(dialog).toBeVisible();
+  await page.mouse.move(230, 143);
+  await page.waitForTimeout(100);
+  const choice = dialog.getByRole('checkbox', { name: '後で見る' });
+  await choice.hover();
+  await page.waitForTimeout(450);
+  await expect(dialog).toBeVisible();
+  await choice.check();
+  await expect(choice).toBeChecked();
+  // 背面クリックで YouTube 側が閉じない場合も、開いた保存パネルの追跡を続ける。
+  await page.mouse.click(20, 270);
+  await expect(dialog).toBeHidden();
+  expect(await events()).toEqual(['save-open', 'save-close']);
+});
+
+for (const theater of [false, true]) {
+  test(`背面を覆う保存パネルと操作パネルを繰り返し切り替える（${theater ? 'シアター' : '通常'}）`, async ({ extension: { context } }) => {
+    const { page, root, action, save, menu, dialog, moveTo, events } = await savePanelPage(context, { theater });
+    await action.hover();
+    await expect(menu).toBeVisible();
+    for (let count = 0; count < 3; count++) {
+      await moveTo(save);
+      await expect(dialog).toBeVisible();
+      await expect(menu).toBeHidden();
+      await moveTo(action);
+      await expect(menu).toBeVisible();
+      await expect(dialog).toBeHidden();
+    }
+    expect(await events()).toEqual(['menu-open', ...Array(3).fill(['menu-close', 'save-open', 'save-close', 'menu-open']).flat()]);
+    expect(await root.getAttribute('theater')).toBe(theater ? '' : null);
+    await expect(page.locator(':fullscreen')).toHaveCount(0);
+  });
+}
+
+test('遅延展開・閉鎖中のDOM再生成と素早い往復では最後のポインター位置を使う', async ({ extension: { context } }) => {
+  const { page, action, save, menu, dialog, moveTo, events } = await savePanelPage(context, { openDelay: 500, replaceOnClose: true });
+  await action.hover();
+  await expect(menu).toBeVisible();
+  await save.hover();
+  await expect.poll(events).toContain('save-open');
+  await moveTo(action);
+  await expect(dialog).toHaveAttribute('data-replaced', '');
+  await expect.poll(events).toEqual(['menu-open', 'menu-close', 'save-open', 'save-close', 'save-close']);
+  await moveTo(save);
+  await moveTo(action);
+  await moveTo(save);
+  await page.evaluate(() => window.finishSaveClose());
+  await expect.poll(events).toEqual(['menu-open', 'menu-close', 'save-open', 'save-close', 'save-close', 'save-open']);
+  await expect(dialog).toBeVisible();
+  await expect(menu).toBeHidden();
+  await moveTo(action);
+  const closingEvents = ['menu-open', 'menu-close', 'save-open', 'save-close', 'save-close', 'save-open', 'save-close', 'save-close'];
+  await expect.poll(events).toEqual(closingEvents);
+  await page.evaluate(() => window.finishSaveClose());
+  await expect(menu).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(await events()).toEqual([...closingEvents, 'menu-open']);
+});
+
+test('手動クリックで開いた保存パネルはポインターを外しても維持する', async ({ extension: { context, worker } }) => {
+  const setAutoSave = openSaveDialog => worker.evaluate(value => chrome.storage.local.set({
+    youtubeModSettings: { openSaveDialog: value },
+  }), openSaveDialog);
+  await setAutoSave(false);
+  const { page, save, action, dialog, menu, moveTo, events } = await savePanelPage(context);
+  await save.click();
+  await expect(dialog).toBeVisible();
+  await setAutoSave(true);
+  await moveTo(action);
+  await page.waitForTimeout(450);
+  await expect(dialog).toBeVisible();
+  await expect(menu).toBeHidden();
+  const choice = dialog.getByRole('checkbox');
+  await choice.check();
+  await expect(choice).toBeChecked();
+  await dialog.getByRole('button', { name: '閉じる' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await events()).toEqual(['save-open', 'save-close']);
+});
+
+test('SPA 遷移では処理中の保存パネルを引き継がず、再生成したボタンで切り替えられる', async ({ extension: { context } }) => {
+  const { page, action, save, menu, dialog, moveTo, events } = await savePanelPage(context);
+  await save.hover();
+  await expect(dialog).toBeVisible();
+  await moveTo(action);
+  await page.evaluate(() => window.changePanelVideo());
+  await page.mouse.move(20, 270);
+  await page.waitForTimeout(450);
+  expect(await events()).toEqual(['save-open']);
+  await expect(dialog).toBeHidden();
+  await expect(menu).toBeHidden();
+  await save.hover();
+  await expect(dialog).toBeVisible();
+  await moveTo(action);
+  await expect(menu).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(await events()).toEqual(['save-open', 'save-open', 'save-close', 'menu-open']);
+});
