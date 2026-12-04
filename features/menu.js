@@ -68,7 +68,11 @@ const saveTriggerOf = node => {
   const root = YOUTUBE_MOD.watchRoot(YOUTUBE_MOD.videoId(location.href));
   return root?.contains(button) ? button : null;
 };
-const SAVE_DIALOG = 'ytd-add-to-playlist-renderer';
+const SAVE_SHEET_LAYOUT = 'ytd-popup-container tp-yt-iron-dropdown yt-sheet-view-model yt-contextual-sheet-layout';
+const SAVE_DIALOG = [
+  'ytd-add-to-playlist-renderer',
+  `${SAVE_SHEET_LAYOUT} yt-list-view-model:has(toggleable-list-item-view-model)`,
+].join(', ');
 const SAVE_DIALOG_WRAPPER = 'tp-yt-paper-dialog, yt-dialog-view-model, [role="dialog"], dialog';
 const SAVE_BACKDROP = 'tp-yt-iron-overlay-backdrop';
 let autoSave = null;
@@ -78,8 +82,12 @@ const resolveAutoSave = save => {
   // 本体を基準に探し直す。外側のダイアログが残る場合や、DOM が置き換わる場合がある。
   if (!YOUTUBE_MOD.visible(save.list)) save.list = YOUTUBE_MOD.firstVisible(document, SAVE_DIALOG);
   if (!save.list) return null;
-  const wrapper = save.list.closest(SAVE_DIALOG_WRAPPER);
-  save.popup = YOUTUBE_MOD.visible(wrapper) ? wrapper : save.list;
+  // 新形式ではフッターも含むシート全体を、ポインターが留まれる範囲にする。
+  const layout = save.list.closest(SAVE_SHEET_LAYOUT);
+  const wrappers = layout
+    ? [layout, layout.closest('yt-sheet-view-model'), layout.closest('tp-yt-iron-dropdown')]
+    : [save.list.closest(SAVE_DIALOG_WRAPPER)];
+  save.popup = wrappers.find(YOUTUBE_MOD.visible) ?? save.list;
   return save.popup;
 };
 

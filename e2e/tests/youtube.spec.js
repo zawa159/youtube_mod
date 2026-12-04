@@ -666,6 +666,67 @@ test('保存パネルは移動と保存先の選択を許し、範囲外に出�
   expect(await events()).toEqual(['save-open', 'save-close']);
 });
 
+test('実サイトと同じ新形式の保存シートは一覧とフッターを通り、外へ出ると繰り返し閉じる', async ({ extension: { context } }) => {
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.locator('#thanks')).toBeHidden();
+  await page.evaluate(() => {
+    document.querySelector('ytd-watch-metadata').insertAdjacentHTML('afterbegin', `
+      <div id="actions"><button aria-label="再生リストに保存">保存</button></div>`);
+    document.body.insertAdjacentHTML('beforeend', `
+      <style>
+        #actions { position: fixed; top: 80px; left: 20px; }
+        tp-yt-iron-dropdown { position: fixed; top: 150px; left: 180px; display: block; background: white; }
+        yt-sheet-view-model, yt-contextual-sheet-layout, yt-list-view-model, yt-panel-footer-view-model { display: block; }
+        yt-list-view-model, yt-panel-footer-view-model { padding: 12px; }
+        [hidden] { display: none !important; }
+      </style>
+      <ytd-popup-container>
+        <tp-yt-iron-dropdown hidden><div><yt-sheet-view-model>
+          <yt-contextual-sheet-layout>
+            <div><yt-list-view-model>
+              <toggleable-list-item-view-model><yt-list-item-view-model>
+                <label><input type="checkbox">後で見る</label>
+              </yt-list-item-view-model></toggleable-list-item-view-model>
+            </yt-list-view-model></div>
+            <div><yt-panel-footer-view-model><button>新しい再生リスト</button></yt-panel-footer-view-model></div>
+          </yt-contextual-sheet-layout>
+        </yt-sheet-view-model></div></tp-yt-iron-dropdown>
+      </ytd-popup-container>`);
+    const trigger = document.querySelector('#actions button');
+    const popup = document.querySelector('tp-yt-iron-dropdown');
+    const events = window.saveSheetEvents = [];
+    trigger.addEventListener('click', () => {
+      events.push('open');
+      setTimeout(() => { popup.hidden = false; }, 80);
+    });
+    popup.querySelector('button').addEventListener('click', () => events.push('footer'));
+    document.addEventListener('click', event => {
+      if (popup.hidden || trigger.contains(event.target) || popup.contains(event.target)) return;
+      events.push(event.isTrusted ? 'manual-close' : 'auto-close');
+      popup.hidden = true;
+    });
+  });
+
+  const save = page.getByRole('button', { name: '再生リストに保存' });
+  const sheet = page.locator('yt-sheet-view-model');
+  const footer = sheet.getByRole('button', { name: '新しい再生リスト' });
+  const choice = sheet.getByRole('checkbox', { name: '後で見る' });
+  for (let index = 0; index < 2; index++) {
+    await save.hover();
+    await expect(sheet).toBeVisible();
+    await page.mouse.move(195, 128);
+    await footer.hover();
+    await page.waitForTimeout(450);
+    await expect(sheet).toBeVisible();
+    await choice.setChecked(index === 0);
+    await expect(choice).toBeChecked({ checked: index === 0 });
+    await page.mouse.move(20, 270);
+    await expect(sheet).toBeHidden();
+  }
+  expect(await page.evaluate(() => window.saveSheetEvents)).toEqual(['open', 'auto-close', 'open', 'auto-close']);
+});
+
 for (const theater of [false, true]) {
   test(`背面を覆う保存パネルと操作パネルを繰り返し切り替える（${theater ? 'シアター' : '通常'}）`, async ({ extension: { context } }) => {
     const { page, root, action, save, menu, dialog, moveTo, events } = await savePanelPage(context, { theater });
@@ -750,7 +811,7 @@ test('SPA 遷移では処理中の保存パネルを引き継がず、再生成�
   expect(await events()).toEqual(['save-open', 'save-open', 'save-close', 'menu-open']);
 });
 
-test('保存パネル診断が拡張コンテキストで閉鎖要求とタイムアウトを区別する', async ({ extension: { context } }) => {
+test('保存パネル診断が拡張コンテキストで閉鎖要求とタイムアウトを区別する', async ({ extension: { context, worker } }) => {
   const { page, action, save, menu, dialog } = await savePanelPage(context);
   await page.evaluate(() => { window.mainSetTimeout = window.setTimeout; });
   const session = await context.newCDPSession(page);
@@ -793,7 +854,7 @@ test('保存パネル診断が拡張コンテキストで閉鎖要求とタイ�
 
   const log = await evaluateExtension('youtubeModSaveProbe.stop()');
   const { version, dropped, entries } = JSON.parse(log);
-  expect(version).toBe('1.2.0.1 (dev)');
+  expect(version).toBe(await worker.evaluate(() => chrome.runtime.getManifest().version_name));
   expect(dropped).toBe(0);
   expect(log).not.toContain('private-fixture-value');
   expect(await evaluateExtension('window.setTimeout === originalSetTimeoutForTest')).toBe(true);

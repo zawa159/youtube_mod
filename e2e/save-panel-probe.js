@@ -1,9 +1,10 @@
 (() => {
   'use strict';
 
+  const manifest = globalThis.chrome?.runtime?.getManifest?.();
   if (typeof checkAutoSave !== 'function' || typeof saveTimer === 'undefined' ||
-      globalThis.chrome?.runtime?.getManifest?.()?.version !== '1.2.0.1') {
-    console.warn('YouTube の動画タブの Console で、実行コンテキストを Youtube_mod 1.2.0.1 (dev) に切り替えてください。');
+      !['1.2.0.1', '1.2.0.2'].includes(manifest?.version)) {
+    console.warn('YouTube の動画タブの Console で、実行コンテキストを Youtube_mod 1.2.0.1 または 1.2.0.2 (dev) に切り替えてください。');
     return;
   }
   globalThis.youtubeModSaveProbe?.stop();
@@ -117,7 +118,8 @@
       const knownSaveLists = [...document.querySelectorAll(SAVE_DIALOG)];
       const visibleCandidates = candidates.filter(YOUTUBE_MOD.visible);
       const fixedHits = hits.filter(element => getComputedStyle(element).position === 'fixed');
-      const panels = new Set([...knownSaveLists, ...visibleCandidates, ...fixedHits, ...candidates.slice(0, 8)]);
+      const trackedPopup = autoSave?.popup ? [autoSave.popup] : [];
+      const panels = new Set([...knownSaveLists, ...trackedPopup, ...visibleCandidates, ...fixedHits, ...candidates.slice(0, 8)]);
       const dom = {
         hitPaths: hits.map(pathOf),
         firstVisibleSaveList: describe(knownSaveLists.find(YOUTUBE_MOD.visible)),
@@ -210,7 +212,7 @@
       if (window.clearTimeout === observedClearTimeout) window.clearTimeout = originalClearTimeout;
       note('probe.stop');
     }
-    return JSON.stringify({ version: '1.2.0.1 (dev)', dropped, entries }, null, 2);
+    return JSON.stringify({ version: manifest.version_name ?? manifest.version, dropped, entries }, null, 2);
   }
 
   window.setTimeout = observedSetTimeout;
