@@ -3,8 +3,8 @@
 
   const manifest = globalThis.chrome?.runtime?.getManifest?.();
   if (typeof checkAutoSave !== 'function' || typeof saveTimer === 'undefined' ||
-      !['1.2.0.1', '1.2.0.2'].includes(manifest?.version)) {
-    console.warn('YouTube の動画タブの Console で、実行コンテキストを Youtube_mod 1.2.0.1 または 1.2.0.2 (dev) に切り替えてください。');
+      !['1.2.0.1', '1.2.0.2', '1.3.0'].includes(manifest?.version)) {
+    console.warn('YouTube の動画タブの Console で、実行コンテキストを Youtube_mod 1.2.0.1 (dev)、1.2.0.2 (dev)、1.3.0 のいずれかに切り替えてください。');
     return;
   }
   globalThis.youtubeModSaveProbe?.stop();
