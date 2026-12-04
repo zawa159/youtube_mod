@@ -1,4 +1,4 @@
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { expect, test: base } = require('@playwright/test');
@@ -748,4 +748,70 @@ test('SPA 遷移では処理中の保存パネルを引き継がず、再生成�
   await expect(menu).toBeVisible();
   await expect(dialog).toBeHidden();
   expect(await events()).toEqual(['save-open', 'save-open', 'save-close', 'menu-open']);
+});
+
+test('保存パネル診断が拡張コンテキストで閉鎖要求とタイムアウトを区別する', async ({ extension: { context } }) => {
+  const { page, action, save, menu, dialog } = await savePanelPage(context);
+  await page.evaluate(() => { window.mainSetTimeout = window.setTimeout; });
+  const session = await context.newCDPSession(page);
+  const worlds = [];
+  session.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context));
+  await session.send('Runtime.enable');
+  const world = worlds.find(candidate => candidate.name === 'Youtube_mod');
+  expect(world).toBeDefined();
+  const evaluateExtension = async expression => {
+    const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
+      contextId: world.id, expression, returnByValue: true, includeCommandLineAPI: true,
+    });
+    expect(exceptionDetails).toBeUndefined();
+    return result.value;
+  };
+  await evaluateExtension('globalThis.originalSetTimeoutForTest = window.setTimeout;');
+  await evaluateExtension(await readFile(path.join(__dirname, '..', 'save-panel-probe.js'), 'utf8'));
+  expect(await evaluateExtension('typeof youtubeModSaveProbe.stop')).toBe('function');
+  expect(await page.evaluate(() => window.setTimeout === window.mainSetTimeout)).toBe(true);
+
+  await action.hover();
+  await expect(menu).toBeVisible();
+  await page.mouse.move(20, 270);
+  await expect(menu).toBeHidden();
+
+  await save.hover();
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate(popup => {
+    popup.setAttribute('data-private', 'private-fixture-value');
+    popup.querySelector('label').append('private-fixture-value');
+    popup.addEventListener('click', event => { if (!event.isTrusted) event.stopPropagation(); });
+  });
+  await page.mouse.move(230, 145);
+  await dialog.getByRole('checkbox').hover();
+  await page.mouse.move(20, 270);
+  await expect.poll(() => evaluateExtension('autoSave === null')).toBe(true);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '閉じる' }).click();
+  await expect(dialog).toBeHidden();
+
+  const log = await evaluateExtension('youtubeModSaveProbe.stop()');
+  const { version, dropped, entries } = JSON.parse(log);
+  expect(version).toBe('1.2.0.1 (dev)');
+  expect(dropped).toBe(0);
+  expect(log).not.toContain('private-fixture-value');
+  expect(await evaluateExtension('window.setTimeout === originalSetTimeoutForTest')).toBe(true);
+  expect(entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'extension.state', operation: expect.objectContaining({ popupVisible: true }) }),
+    expect.objectContaining({ type: 'event', event: 'mouseout', trusted: true }),
+    expect.objectContaining({ type: 'save.timer.schedule', delayMs: 350 }),
+    expect.objectContaining({ type: 'dom.state', firstVisibleSaveList: expect.objectContaining({ tag: 'ytd-add-to-playlist-renderer' }) }),
+  ]));
+  const request = entries.find(entry => entry.type === 'save.close.request');
+  const expired = entries.find(entry => entry.type === 'save.timer.fire' && entry.deadlineReached);
+  expect(request).toBeDefined();
+  expect(expired).toBeDefined();
+  expect(entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'event', event: 'click', trusted: false, duringSaveTimer: request.timer }),
+    expect.objectContaining({
+      type: 'save.timer.return', timer: expired.timer, trackingReleased: true, visibleDialog: expect.any(Object),
+    }),
+    expect.objectContaining({ type: 'event', event: 'click', trusted: true, duringSaveTimer: null }),
+  ]));
 });
