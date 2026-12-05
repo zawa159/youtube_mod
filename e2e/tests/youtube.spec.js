@@ -73,6 +73,105 @@ test('新形式チャットの自動展開時に実拡張の MAIN world がス�
   })).toBe(400);
 });
 
+for (const theater of [false, true]) {
+  test(`BUG-11 ${theater ? 'シアター' : '通常'}モードで遅れて展開したチャットがページをスクロールさせない`, async ({ extension: { context } }) => {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await page.addInitScript(() => {
+      // 自動クリックとパネル描画の間にユーザーが読み進めるケースを作る。
+      document.addEventListener('click', event => {
+        if (event.isTrusted || event.target.id !== 'teaser') return;
+        event.stopImmediatePropagation();
+        const { dataset } = document.body;
+        dataset.teaserRequested = Number(dataset.teaserRequested || 0) + 1;
+      }, true);
+    });
+    await page.goto(watchUrl);
+    await expect(page.locator('body')).toHaveAttribute('data-teaser-requested', '1');
+    await page.evaluate(theater => {
+      const root = document.querySelector('ytd-watch-flexy');
+      root.toggleAttribute('theater', theater);
+      const slot = document.querySelector('#fixture-player-slot');
+      slot.id = 'full-bleed-container';
+      const player = slot.querySelector('#movie_player');
+      player.style.height = 'auto';
+      player.style.aspectRatio = '16 / 9';
+      const content = slot.nextElementSibling;
+      content.style.paddingTop = '140px';
+      content.innerHTML = '<p id="description-anchor">画面に表示中の説明文</p>';
+      root.insertAdjacentHTML('beforeend', '<div id="panels-full-bleed-container"></div>');
+      document.querySelector('#secondary-inner').style.minHeight = '1px';
+    }, theater);
+    await expect(page.locator('html')).not.toHaveClass(/ytmod-chat-scroll-guard/);
+    await page.mouse.move(940, 620);
+    await page.mouse.wheel(0, 460);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(460);
+
+    const observation = await page.evaluate(async theater => {
+      const player = document.querySelector('#movie_player');
+      const secondary = document.querySelector('#secondary-inner');
+      const panel = document.querySelector('#panels-full-bleed-container');
+      const positions = [];
+      const sample = phase => positions.push({
+        phase, t: Math.round(performance.now()), y: scrollY, top: document.scrollingElement.scrollTop,
+      });
+      const onScroll = () => sample('scroll');
+      let resizeCount = 0;
+      const onResize = event => {
+        if (!event.isTrusted) resizeCount++;
+        sample('resize');
+      };
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const initialWidth = player.offsetWidth;
+      sample('before');
+      window.addEventListener('scroll', onScroll);
+      window.addEventListener('resize', onResize);
+      panel.innerHTML = '<ytd-live-chat-frame id="chat"><button id="close-replay">チャットを閉じる</button></ytd-live-chat-frame>';
+      panel.querySelector('#close-replay').onclick = event => event.currentTarget.closest('#chat').remove();
+      try {
+        await new Promise((resolve, reject) => {
+          const expires = performance.now() + 3000;
+          let afterLayoutFrames = 0;
+          function frame() {
+            sample('frame');
+            if (secondary.querySelector('#chat') && (!theater || resizeCount >= 3)) afterLayoutFrames++;
+            if (afterLayoutFrames >= 4) resolve();
+            else if (performance.now() >= expires) reject(new Error('チャットの移動または拡幅が実行されませんでした'));
+            else requestAnimationFrame(frame);
+          }
+          requestAnimationFrame(frame);
+        });
+      } finally {
+        window.removeEventListener('scroll', onScroll);
+        window.removeEventListener('resize', onResize);
+      }
+      return { initialWidth, finalWidth: player.offsetWidth, positions };
+    }, theater);
+    expect([observation.initialWidth, observation.finalWidth]).toEqual(theater ? [740, 1000] : [560, 560]);
+    await expect(page.locator('html')).not.toHaveClass(/ytmod-chat-layout-no-anchor/);
+    expect(observation.positions.filter(({ y, top }) => y !== 460 || top !== 460)).toEqual([]);
+    await expect(page.locator('#secondary-inner #chat')).toBeVisible();
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(660);
+
+    await page.getByRole('button', { name: 'チャットを閉じる' }).click();
+    await expect(page.locator('#chat')).toHaveCount(0);
+    await expect(page.locator('ytd-watch-flexy')).not.toHaveClass(/ytmod-theater-wide/);
+    await expect(page.locator('body')).toHaveAttribute('data-teaser-requested', '1');
+    await page.locator('#teaser').click();
+    await expect(page.locator('#chat')).toBeVisible();
+
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('yt-navigate-start'));
+      document.querySelector('#secondary-inner').replaceChildren();
+      document.querySelector('ytd-watch-flexy').setAttribute('video-id', 'lmnopqrstuv');
+      history.pushState({}, '', '/watch?v=lmnopqrstuv');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await expect(page.locator('body')).toHaveAttribute('data-teaser-requested', '2');
+  });
+}
+
 const windowToggle = page => page.getByRole('button', { name: 'ウィンドウ内フルスクリーン', exact: true });
 const watchPlayer = page => page.locator('#movie_player');
 

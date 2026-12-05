@@ -110,6 +110,7 @@ const open_chat_replays = ({ root, state, retryChat }) => {
       // これはクリック要求済みの記録であり、実際の展開成功の判定とは区別する。
       state.chatTeaserRequested = true;
       state.chatTeaserLayout = true;
+      state.pendingChatTeaserLayout = YOUTUBE_MOD.config.moveChat;
       clickChatTeaser(root, teaser);
       YOUTUBE_MOD.debug('チャットカード展開要求');
       return;
@@ -149,6 +150,16 @@ const moveChatNode = (parent, node, before) => {
   parent.insertBefore(node, before);
 };
 let chatMove = null;
+let chatLayoutAnchorFrame;
+const suppressChatLayoutAnchoring = () => {
+  const html = document.documentElement;
+  html.classList.add('ytmod-chat-layout-no-anchor');
+  cancelAnimationFrame(chatLayoutAnchorFrame);
+  // チャット配置と拡幅をブラウザーが反映した後にスクロールアンカーを戻す。
+  chatLayoutAnchorFrame = requestAnimationFrame(() => {
+    chatLayoutAnchorFrame = requestAnimationFrame(() => html.classList.remove('ytmod-chat-layout-no-anchor'));
+  });
+};
 let resizeTimers = [];
 let resizeReason = null;
 // プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
@@ -212,6 +223,9 @@ const move_Chat = ({ root, state }) => {
   const panel = root.querySelector('#panels-full-bleed-container');
   if (panel?.contains(container)) panel.classList.remove('ytmod-empty-chat-panel');
   if (!YOUTUBE_MOD.visible(chat)) { clearChatClasses(root); return; }
+  // パネルの生成がクリック用ガードより遅れても、最初のシアター配置時の補正を防ぐ。
+  if (state.pendingChatTeaserLayout && theater) suppressChatLayoutAnchoring();
+  state.pendingChatTeaserLayout = false;
   const oldWide = root.classList.contains('ytmod-theater-wide');
   const wasMoved = container.parentNode !== destination || destination.firstElementChild !== container;
   if (!chatMove || (container.parentNode !== destination && container.parentNode)) {

@@ -25,6 +25,13 @@ Windows の通常の Google Chrome を使い、ログインを伴う再現を専
 - 拡張のコンテンツスクリプトの状態を調べる場合は、Console の実行コンテキストから `Youtube_mod` を選びます。診断結果は症状に必要なタグ、位置、表示状態などに絞ります。[拡張機能のデバッグ](https://developer.chrome.com/docs/extensions/get-started/tutorial/debug)
 - 画像は DevTools のコマンドメニュー（`Ctrl+Shift+P`）から `Capture screenshot` を選びます。動画は Windows の Snipping Tool（`Win+Shift+R`）で必要な領域を録画できます。記録が許されたテスト用コンテンツで、対象操作に必要な範囲だけを撮影します。ログイン画面、アカウント名、通知、個人情報が映る領域を含めず、ローカルの `e2e/.real-site/artifacts/` に保存します。[Chrome DevTools のコマンドメニュー](https://developer.chrome.com/docs/devtools/command-menu)・[Windows の画面録画手順](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots)
 
+## BUG-11 の手動比較
+
+1. 専用 Chrome で、以前スクロールが起きたチャットリプレイ付きアーカイブを使用します。拡張なし、正式版 `main`、修正済みの `dev` の順に、同じ動画・ウィンドウサイズで確認します。各試行で対象の拡張機能だけを有効にし、切り替え後は動画タブを再読み込みします。
+2. 通常・シアターそれぞれで、直接アクセス、再読み込み、別動画からの遷移を確認します。拡張版を比較する場合は、チャット自動展開とチャット移動を ON にします。ページ先頭と、説明欄が画面に入るまで下へ移動した状態で、展開開始からプレイヤーの幅が落ち着くまでを確認します。最後に元の位置に戻る場合も、途中で動いたなら記録します。
+3. 手動で閉じた後に自動で開き直さず、手動なら再度開けることを確認します。ホイールの通常操作、動画幅、暗転の有無、標準全画面とウィンドウ内全画面の復帰を確認します。シアターの直接アクセスと動画遷移を数回繰り返し、発生回数を記録します。
+4. 時系列が必要な場合は、拡張機能のデバッグ設定を ON にして DevTools の Console に出る `BUG-11` 行を確認します。自動展開、チャット移動、CSS 切り替え、合成 resize、スクロール補正の順序と座標を比較できます。記録を共有する際は、調査対象の行だけを選びます。
+
 ## Codex からの実行
 
 初回は [既存の Playwright セットアップ](README.md#セットアップ)に従い、依存関係と Playwright のブラウザー資材を用意します。通常の Chrome は Windows の標準インストール先から起動します。

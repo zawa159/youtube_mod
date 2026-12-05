@@ -21,7 +21,10 @@
   let lastRun = 0;
   const MIN_INTERVAL = 150;
   function newState() {
-    return { summaryOpened: false, summaryRequested: config.summaryMode === 'always', chatOpened: false, chatAttempt: null, chatTeaserRequested: false, chatTeaserLayout: false };
+    return {
+      summaryOpened: false, summaryRequested: config.summaryMode === 'always',
+      chatOpened: false, chatAttempt: null, chatTeaserRequested: false, chatTeaserLayout: false, pendingChatTeaserLayout: false,
+    };
   }
   function runFunctions(functions, context) {
     for (const func of functions) {
@@ -66,9 +69,11 @@
         // 同じ動画のDOMが再生成された場合のみ再適用。
         const requested = state.summaryRequested;
         const teaserLayout = state.chatTeaserLayout;
+        const pendingLayout = state.pendingChatTeaserLayout;
         state = newState();
         state.summaryRequested ||= requested;
         state.chatTeaserLayout = teaserLayout;
+        state.pendingChatTeaserLayout = pendingLayout;
       }
       previousRoot = root;
       if (config.windowFullscreen && !navigating) windowFullscreen.sync(root);
@@ -118,7 +123,10 @@
         const chat = getChat(previousRoot);
         const teaserToggle = isManualChatTeaserToggle(previousRoot, event.target);
         if (teaserToggle) state.chatTeaserLayout = true;
-        if ((chat && isManualChatToggle(chat, event.target)) || teaserToggle) state.chatOpened = true;
+        if ((chat && isManualChatToggle(chat, event.target)) || teaserToggle) {
+          state.chatOpened = true;
+          state.pendingChatTeaserLayout = false;
+        }
       }
     }, true);
     let lastSeekCheck = -Infinity;
@@ -188,6 +196,7 @@
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
     if (old.windowFullscreen && !config.windowFullscreen) windowFullscreen.clear();
     if (!config.openChatReplays) stopChatTeaserScrollGuard?.();
+    if (!config.openChatReplays || !config.moveChat) state.pendingChatTeaserLayout = false;
     if (!old.openChatReplays && config.openChatReplays) { state.chatOpened = false; state.chatAttempt = null; state.chatTeaserRequested = false; }
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());
     if (!config.watchLaterRemoveButton) document.querySelectorAll('.ytmod-remove-button').forEach(el => el.remove());
