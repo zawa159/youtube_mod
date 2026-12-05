@@ -11,4 +11,8 @@
 *.tmp
 .env
 .env.*
+!.env.example
 /e2e/.auth/
+/.local/
+*.log
+*.local
