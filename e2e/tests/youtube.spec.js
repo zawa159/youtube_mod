@@ -206,6 +206,160 @@ async function expectCenteredWindowIcon(toggle) {
   })).toBeLessThan(1);
 }
 
+// 模擬プレイヤーは viewport の resize で現在のプレイヤー枠を測り、映像のインライン寸法を更新する。
+function setupWindowFullscreenResizeFixture() {
+  const root = document.querySelector('ytd-watch-flexy');
+  const player = root.querySelector('#movie_player');
+  const slot = player.parentElement;
+  const video = player.querySelector('video');
+  const container = video.parentElement;
+  slot.style.position = 'relative';
+  slot.style.paddingTop = '40px';
+  player.style.margin = '0 auto';
+  const style = document.createElement('style');
+  style.textContent = `
+    #fixture-player-slot { height: auto; }
+    #movie_player { width: 56vw; height: auto; aspect-ratio: 16 / 9; }
+    ytd-watch-flexy[theater] #movie_player { width: 74vw; }
+    #movie_player .html5-video-container, #movie_player video { position: absolute; }
+  `;
+  document.head.append(style);
+
+  const events = [];
+  let frame = 0;
+  const bounds = node => {
+    const rect = node.getBoundingClientRect();
+    return [rect.x, rect.y, rect.width, rect.height].map(value => Math.round(value * 100) / 100);
+  };
+  function sample() {
+    return {
+      viewport: [innerWidth, innerHeight],
+      scroll: [scrollX, scrollY],
+      fullscreen: Boolean(document.fullscreenElement),
+      active: player.matches(':popover-open'),
+      slot: bounds(slot),
+      player: bounds(player),
+      container: bounds(container),
+      video: bounds(video),
+      inline: [container.style.width, container.style.height, video.style.width, video.style.height, video.style.left, video.style.top],
+    };
+  }
+  function layout() {
+    frame = 0;
+    const { width, height } = player.getBoundingClientRect();
+    const videoWidth = Math.min(width, height * 4 / 3);
+    const videoHeight = videoWidth * 3 / 4;
+    Object.assign(container.style, { width: width + 'px', height: height + 'px' });
+    Object.assign(video.style, {
+      width: videoWidth + 'px', height: videoHeight + 'px',
+      left: (width - videoWidth) / 2 + 'px', top: (height - videoHeight) / 2 + 'px',
+    });
+    events.push({ type: 'layout', ...sample() });
+  }
+  window.addEventListener('resize', event => {
+    events.push({ type: 'resize', trusted: event.isTrusted, ...sample() });
+    if (!frame) frame = requestAnimationFrame(layout);
+  });
+  layout();
+  window.windowFullscreenResizeFixture = { sample, events };
+}
+
+async function prepareWindowResizeWatch(extension, theater) {
+  const popup = await changeWindowFullscreen(extension, true);
+  // チャット移動の再計算を除き、ウィンドウ内全画面の解除の作用を測る。
+  await popup.getByRole('checkbox', { name: 'チャット移動・シアター拡幅' }).uncheck();
+  await expect(popup.locator('#status')).toHaveText('保存しました');
+  await popup.close();
+  const page = await extension.context.newPage();
+  await page.setViewportSize({ width: 1000, height: 720 });
+  await page.goto(watchUrl);
+  const toggle = windowToggle(page);
+  await expect(toggle).toBeVisible();
+  await expect(page.locator('#chat')).toBeVisible();
+  await expect(page.locator('html')).not.toHaveClass(/ytmod-chat-scroll-guard/);
+  if (theater) {
+    await page.getByRole('button', { name: 'シアター切替' }).click();
+    await expect(page.locator('ytd-watch-flexy')).toHaveAttribute('theater', '');
+  }
+  await page.evaluate(setupWindowFullscreenResizeFixture);
+  await page.evaluate(() => window.scrollTo(0, 24));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(24);
+  return page;
+}
+
+function windowResizeGeometry(page) {
+  return page.evaluate(() => window.windowFullscreenResizeFixture.sample());
+}
+
+async function expectWindowResizeLayout(page, width, height, active) {
+  await expect.poll(() => page.evaluate(() => {
+    const layouts = window.windowFullscreenResizeFixture.events.filter(event => event.type === 'layout');
+    const last = layouts.at(-1);
+    return [...last.viewport, last.active];
+  })).toEqual([width, height, active]);
+}
+
+for (const theater of [false, true]) {
+  test(`BUG-17 ${theater ? 'シアター' : '通常'}で viewport の往復を繰り返した後も Escape で映像の寸法・位置が復元される`, async ({ extension }, testInfo) => {
+    const page = await prepareWindowResizeWatch(extension, theater);
+    const initial = await windowResizeGeometry(page);
+    try {
+      await page.keyboard.press('Shift+F');
+      await expectViewportPlayer(page);
+      await page.keyboard.press('Escape');
+      await expect.poll(() => windowResizeGeometry(page)).toEqual(initial);
+      expect(await page.evaluate(() => window.windowFullscreenResizeFixture.events.filter(event => event.type === 'resize'))).toEqual([]);
+      await page.keyboard.press('Shift+F');
+      await expectViewportPlayer(page);
+      // F11 のようなサイズの往復を模擬する。ブラウザの F11 キー操作は行わない。
+      for (let i = 0; i < 2; i++) {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await expectViewportPlayer(page);
+        await expectWindowResizeLayout(page, 1440, 900, true);
+        await page.setViewportSize({ width: 1000, height: 720 });
+        await expectViewportPlayer(page);
+        await expectWindowResizeLayout(page, 1000, 720, true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(windowToggle(page)).toBeFocused();
+      await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+      await expect.poll(() => windowResizeGeometry(page)).toEqual(initial);
+      await expect(page.locator('#chat')).toBeVisible();
+      const restoreEvents = await page.evaluate(() => window.windowFullscreenResizeFixture.events.filter(event =>
+        event.type === 'resize' && !event.trusted && !event.active));
+      expect(restoreEvents).toHaveLength(1);
+    } finally {
+      await testInfo.attach('window-resize-geometry', {
+        contentType: 'application/json',
+        body: JSON.stringify({ initial, final: await windowResizeGeometry(page),
+          events: await page.evaluate(() => window.windowFullscreenResizeFixture.events) }, null, 2),
+      });
+    }
+  });
+}
+
+test('BUG-17 リサイズ後の Shift+F 解除は現在の viewport で復元し、ホイール操作を維持する', async ({ extension }) => {
+  const page = await prepareWindowResizeWatch(extension, false);
+  await page.setViewportSize({ width: 880, height: 660 });
+  await expectWindowResizeLayout(page, 880, 660, false);
+  const natural = await windowResizeGeometry(page);
+  await page.setViewportSize({ width: 1000, height: 720 });
+  await expectWindowResizeLayout(page, 1000, 720, false);
+
+  await page.keyboard.press('Shift+F');
+  await expectViewportPlayer(page);
+  await page.setViewportSize({ width: 880, height: 660 });
+  await expectViewportPlayer(page);
+  await expectWindowResizeLayout(page, 880, 660, true);
+  await page.keyboard.press('Shift+F');
+  await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+  await expect.poll(() => windowResizeGeometry(page)).toEqual(natural);
+
+  await page.mouse.move(820, 540);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(natural.scroll[1] + 200);
+});
+
 test('通常モードで同じプレイヤーを最大化し、ボタンと Escape で復元する', async ({ extension }) => {
   const popup = await changeWindowFullscreen(extension, true);
   await popup.close();

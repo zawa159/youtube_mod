@@ -15,7 +15,8 @@ const windowFullscreen = (() => {
 
   function exit(restore = true) {
     if (!active) return;
-    const { player, placeholder, listeners, url, x, y } = active;
+    const { player, placeholder, listeners, url, x, y, viewportWidth, viewportHeight, resized } = active;
+    const needsLayout = resized || innerWidth !== viewportWidth || innerHeight !== viewportHeight;
     active = null;
     listeners.abort();
     if (player.matches(':popover-open')) player.hidePopover();
@@ -26,6 +27,8 @@ const windowFullscreen = (() => {
     if (restore && url === location.href) {
       if (button?.isConnected) button.focus({ preventScroll: true });
       if (scrollX !== x || scrollY !== y) window.scrollTo({ left: x, top: y, behavior: 'instant' });
+      // 最大化中の resize で残った映像寸法を、元の枠に戻した後で再計算させる。
+      if (needsLayout && player.isConnected) window.dispatchEvent(new Event('resize'));
     }
   }
 
@@ -53,7 +56,11 @@ const windowFullscreen = (() => {
     });
     const listeners = new AbortController();
     const { signal } = listeners;
-    active = { player, placeholder, listeners, theater: isTheaterMode(root), url: location.href, x: scrollX, y: scrollY };
+    const session = {
+      player, placeholder, listeners, theater: isTheaterMode(root), url: location.href,
+      x: scrollX, y: scrollY, viewportWidth: innerWidth, viewportHeight: innerHeight, resized: false,
+    };
+    active = session;
     player.before(placeholder);
     player.classList.add(activeClass);
     player.setAttribute('popover', 'manual');
@@ -72,6 +79,10 @@ const windowFullscreen = (() => {
     }
     updateButton(true);
 
+    // F11 の往復では元と同じ寸法になるため、最大化中に変わった事実を保持する。
+    window.addEventListener('resize', () => {
+      if (innerWidth !== session.viewportWidth || innerHeight !== session.viewportHeight) session.resized = true;
+    }, { signal });
     player.addEventListener('toggle', () => {
       if (!player.matches(':popover-open')) exit(false);
     }, { signal });
