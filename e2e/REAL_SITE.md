@@ -11,6 +11,8 @@ Windows の通常の Google Chrome を使い、ログインを伴う再現を専
 
 ## 初回の起動とログイン
 
+別のPCで再開するときも、下記の手順で専用プロファイルを作成します。YouTube のログインと開発版の登録は、そのPCで設定して再起動後に確認します。現在の検証結果と未完了の項目は [TASKS.md](../TASKS.md#開発環境) を参照してください。
+
 1. Windows PowerShell で `youtube_mod` のルートに移動し、`npm.cmd --prefix e2e run real-site:open` を実行します。通常の Chrome が専用プロファイルで開きます。
 2. 開いた `chrome://extensions/` で「デベロッパー モード」をオンにし、「パッケージ化されていない拡張機能を読み込む」から、開発中の `youtube_mod` ルートを選びます。拡張の詳細または設定画面で開発版のバージョンを確認します。[Chrome の拡張機能読み込み手順](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
 3. 専用 Chrome のアドレスバーから YouTube を開き、テスト専用の Google アカウントで手動ログインします。初回ログインと二段階認証はユーザーが行います。Chrome の同期は有効にせず、普段使いのアカウントやプロファイルは使いません。

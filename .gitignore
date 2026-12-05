@@ -4,6 +4,7 @@
 /e2e/playwright-report/
 /e2e/.preview-profile/
 /e2e/.real-site/
+save-panel-diagnostic*.json
 /tests/__pycache__/
 
 # Local artifacts and credentials

@@ -8,14 +8,19 @@
 - [x] 通常の Google Chrome を専用プロファイルで起動・終了するコマンドと、模擬 E2E から独立したオフライン検証を整備。開発版 1.3.0 (dev) でクリック、DOM・JavaScript、PNG・WebM の保存、再起動後の模擬データ保持を確認。
 - [x] 2026-12-05 の引き継ぎ確認で、Node.js 1件、Python Playwright 11本、Playwright E2E 22件が通過。通常の Chrome でのオフライン検証も再実行して通過。
 - [x] 専用 Chrome の再起動後も YouTube のログインが保持されることをユーザーが確認。開発版 1.3.0 (dev) の登録の保持も専用プロファイルで確認済み。
-- [ ] 実サイト E2E 環境の確認は継続中。専用 Chrome で検証する場合は、各 PC でプロファイルを新規作成し、開発版の読み込みと手動ログインを済ませる。通常の Chrome を使うオフライン検証は `npm.cmd --prefix e2e run real-site:check` で再実行できる。
+- [ ] 実サイト E2E 環境の確認は継続中。別のPCで再開する場合は、`npm.cmd --prefix e2e run real-site:open` で専用プロファイルを作り、開発版を読み込んで手動ログインする。再起動後の保持をそのPCで確認し、BUG-11 の実動画比較へ進む。[起動・終了手順](e2e/REAL_SITE.md#初回の起動とログイン)
 - [ ] 専用 Chrome の実動画ページで BUG-11 の修正前後を手動比較する。再開には `npm.cmd --prefix e2e run real-site:open` を使う。[BUG-11 の手動比較](e2e/REAL_SITE.md#bug-11-の手動比較)
 
 ### TEST-YTM-01 オフライン Chrome の Thanks 判定
 
 - 自動確認済み。メインPCの報告では修正前の `real-site:check` が5回中3回失敗し、失敗時は即時判定の約26 ms後に Thanks ボタンが非表示になった。サブPCの修正前の実行は1回通過。
 - `#thanks` の計算済み `display` が `none` になるまで最大5秒待つ。要素が存在し、実際に `display: none` になることを検証する。クリック回数と動画要素の既存検証も継続。
-- サブPCで `npm.cmd --prefix e2e run real-site:check` が5回連続で通過。テスト環境のみの変更で拡張機能の版は維持。
+- サブPCで `npm.cmd --prefix e2e run real-site:check` が5回連続で通過。今回も `1.3.0.1 (dev)` で同コマンドが通過し、通常の Chrome でクリック、DOM・JavaScript、PNG・WebM、再起動後の模擬データ保持を確認。
+
+### 保存パネル診断の開発版対応
+
+- `1.3.0.1 (dev)` で保存パネル診断スクリプトが対応版の判定で停止し、既存 E2E は全24件中1件失敗。該当テストを単独で3回実行し、同じ失敗を確認した。
+- 診断スクリプトの対応版に `1.3.0.1` を加え、[再発診断の手順](e2e/README.md#bug-13req-07-の再発診断) を更新。該当テストは3回連続で通過し、全件再検証で Node.js 1件、Python Playwright 11本、Playwright E2E 24件が通過。拡張機能の版は維持。
 
 ## 残課題と推奨順序
 
