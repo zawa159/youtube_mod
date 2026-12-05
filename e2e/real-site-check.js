@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('@playwright/test');
+const { chromium, expect } = require('@playwright/test');
 const { getExtensionWorker, popupUrl } = require('./extension');
 const { chromePath, extensionPath, localDirectory, workDirectory } = require('./real-site');
 
@@ -54,6 +54,7 @@ async function check() {
 
     await page.goto(watchUrl);
     await page.locator('#fixture-play').click();
+    await expect(page.locator('#thanks')).toHaveCSS('display', 'none', { timeout: 5000 });
     const result = await page.evaluate(() => ({
       video: document.querySelector('video.html5-main-video')?.tagName,
       clicks: document.querySelector('#movie_player')?.dataset.playClicks,
