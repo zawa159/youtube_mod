@@ -160,22 +160,32 @@ const suppressChatLayoutAnchoring = () => {
     chatLayoutAnchorFrame = requestAnimationFrame(() => html.classList.remove('ytmod-chat-layout-no-anchor'));
   });
 };
-let resizeTimers = [];
+const resizeTimers = new Map();
 let resizeReason = null;
 const cancelPlayerResize = () => {
-  resizeTimers.forEach(clearTimeout);
-  resizeTimers = [];
+  for (const timer of resizeTimers.values()) clearTimeout(timer);
+  resizeTimers.clear();
   resizeReason = null;
 };
 // プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
 const refreshPlayerSize = (reason = 'chat-layout') => {
+  // 同じ描画前に入った要求は一度の再計算にまとめる。
+  if (resizeTimers.has(0)) {
+    resizeReason = reason;
+    return;
+  }
   cancelPlayerResize();
   resizeReason = reason;
-  resizeTimers = [0, 180, 500].map(delay => setTimeout(() => {
-    chatDiagnostic('resize:before', { delay, reason });
-    window.dispatchEvent(new Event('resize'));
-    chatDiagnostic('resize:after', { delay, reason });
-  }, delay));
+  for (const delay of [0, 180, 500]) {
+    resizeTimers.set(delay, setTimeout(() => {
+      resizeTimers.delete(delay);
+      const currentReason = resizeReason;
+      chatDiagnostic('resize:before', { delay, reason: currentReason });
+      window.dispatchEvent(new Event('resize'));
+      chatDiagnostic('resize:after', { delay, reason: currentReason });
+      if (!resizeTimers.size) resizeReason = null;
+    }, delay));
+  }
 };
 const clearChatClasses = (root, resize = true) => {
   const wasWide = root.classList.contains('ytmod-theater-wide');

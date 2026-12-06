@@ -17,7 +17,8 @@
   let previousRoot = null;
   let state = newState();
   let scheduled = null;
-  let retries = [];
+  const retries = new Set();
+  let fullscreenNeedsSync = true;
   let chatRetryTimer = null;
   let lastRun = 0;
   const MIN_INTERVAL = 150;
@@ -46,6 +47,7 @@
       clearChatClasses(previousRoot, previousRoot.isConnected);
     }
     previousRoot = null;
+    fullscreenNeedsSync = true;
     syncFullscreenChat(null);
   }
   function resetReplacedRoot() {
@@ -84,10 +86,14 @@
     synchronizeUrl();
     if (previousVideo) {
       const root = watchRoot(previousVideo);
-      if (!root) { windowFullscreen.clear(); return; } // DOM生成待ち
+      if (!root) {
+        windowFullscreen.clear();
+        fullscreenNeedsSync = true;
+        return; // DOM生成または再表示待ち
+      }
       if (previousRoot && root !== previousRoot) resetReplacedRoot();
       previousRoot = root;
-      if (config.windowFullscreen && !navigating) windowFullscreen.sync(root);
+      if (fullscreenNeedsSync) syncWindowFullscreen(root);
       syncFullscreenChat(root);
       if (!config.menuNewline) root.classList.remove('ytmod-menu-newline');
       if (!config.hiddenThanks) root.classList.remove('ytmod-hide-thanks');
@@ -110,17 +116,35 @@
     if (scheduled !== null) return;
     scheduled = setTimeout(executeFunctions, Math.max(0, MIN_INTERVAL - (performance.now() - lastRun)));
   }
-  function initializePage() {
-    navigating = false;
-    synchronizeUrl();
+  function syncWindowFullscreen(root) {
+    if (!config.windowFullscreen || navigating) return;
+    fullscreenNeedsSync = false;
+    windowFullscreen.sync(root);
+  }
+  function cancelPageRetries() {
     for (const timer of retries) clearTimeout(timer);
+    retries.clear();
+  }
+  function initializePage() {
+    if (synchronizeUrl()) cancelPageRetries();
+    navigating = false;
+    fullscreenNeedsSync = true;
     schedule();
-    // SPAの遅延生成を補助。連続遷移では古いタイマーを破棄する。
-    retries = [250, 1000, 3000].map(delay => setTimeout(schedule, delay));
+    // 同じページの連続イベントでは、未実行の再試行を共有する。
+    if (retries.size) return;
+    for (const delay of [250, 1000, 3000]) {
+      const timer = setTimeout(() => {
+        retries.delete(timer);
+        schedule();
+      }, delay);
+      retries.add(timer);
+    }
   }
   function setupEventListeners() {
     document.addEventListener('yt-navigate-start', () => {
       navigating = true;
+      cancelPageRetries();
+      cancelChatRetry();
       windowFullscreen.clear();
     });
     document.addEventListener('yt-navigate-finish', initializePage);
@@ -164,25 +188,60 @@
   }
   const WATCH_RELEVANT = 'ytd-watch-flexy, ytd-watch-metadata, #description-inline-expander, #description, #chat, #chat-container, #secondary, #secondary-inner, #panels-full-bleed-container, #full-bleed-container, #player-full-bleed-container';
   const PLAYLIST_RELEVANT = 'ytd-playlist-video-list-renderer, ytd-playlist-video-renderer';
-  function relatedMutation(mutation, selector) {
+  const WATCH_DESCENDANTS = 'ytd-watch-metadata, #chat, #chat-container';
+  const PLAYER_STRUCTURE = '#movie_player, .ytp-right-controls, .ytp-fullscreen-button, video';
+  const PLAYER_MODE_ATTRIBUTES = new Set(['theater', 'fullscreen', 'full-bleed-player']);
+  const includesElement = (node, selector) => node.matches(selector) ||
+    (node.childElementCount > 0 && Boolean(node.querySelector(selector)));
+
+  function classifyMutation(mutation, changes) {
     const target = mutation.target;
-    if (!(target instanceof Element)) return false;
-    if (target.closest(selector) && (target.matches(selector) || target.closest('ytd-watch-metadata, #chat, #chat-container, ytd-playlist-video-renderer'))) return true;
-    if (mutation.type !== 'childList') return false;
-    // 関連するDOMが追加・削除されたときだけ処理を予約する。
-    return [...mutation.addedNodes, ...mutation.removedNodes].some(node => node instanceof Element && (node.matches(selector) || node.querySelector(selector)));
+    if (!(target instanceof Element)) return;
+    if (!changes.refresh && !changes.targets.has(target)) {
+      changes.targets.add(target);
+      changes.refresh = target.matches(changes.selector) || Boolean(target.closest(changes.descendants));
+    }
+    if (mutation.type === 'attributes') {
+      if (changes.checkPlayer && !changes.sync) {
+        changes.sync = target.matches(PLAYER_STRUCTURE) ||
+          (target === previousRoot && PLAYER_MODE_ATTRIBUTES.has(mutation.attributeName));
+      }
+      return;
+    }
+    for (const nodes of [mutation.addedNodes, mutation.removedNodes]) {
+      for (const node of nodes) {
+        if (!(node instanceof Element) || changes.nodes.has(node)) continue;
+        changes.nodes.add(node);
+        if (!changes.refresh) changes.refresh = includesElement(node, changes.selector);
+        if (changes.checkPlayer && !changes.sync) {
+          changes.sync = includesElement(node, PLAYER_STRUCTURE) || windowFullscreen.buttonChanged(node);
+        }
+        if (changes.refresh && (changes.sync || !changes.checkPlayer)) return;
+      }
+    }
   }
   function setupMutationObserver() {
     const observer = new MutationObserver(mutations => {
       releaseDetachedRoot();
       if (location.href !== previousUrl) { initializePage(); return; }
-      const selector = previousVideo ? WATCH_RELEVANT : config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater() ? PLAYLIST_RELEVANT : null;
-      if (selector && mutations.some(mutation => relatedMutation(mutation, selector))) schedule();
-      if (previousVideo && config.windowFullscreen && mutations.some(mutation =>
-        relatedMutation(mutation, '#movie_player, .ytp-right-controls, .ytp-fullscreen-button, video.html5-main-video'))) {
-        // 操作欄の複製で生じるイベント未登録のボタンを次の操作前に置き換える。
-        if (!navigating && previousRoot?.isConnected) windowFullscreen.sync(previousRoot);
-        schedule();
+      const watchingVideo = Boolean(previousVideo);
+      if (!watchingVideo && (!config.watchLaterRemoveButton || !YOUTUBE_MOD.isWatchLater())) return;
+      const changes = {
+        selector: watchingVideo ? WATCH_RELEVANT : PLAYLIST_RELEVANT,
+        descendants: watchingVideo ? WATCH_DESCENDANTS : 'ytd-playlist-video-renderer',
+        checkPlayer: watchingVideo && config.windowFullscreen,
+        targets: new Set(), nodes: new Set(), refresh: false, sync: false,
+      };
+      for (const mutation of mutations) {
+        classifyMutation(mutation, changes);
+        if (changes.refresh && (changes.sync || !changes.checkPlayer)) break;
+      }
+      if (changes.refresh) schedule();
+      if (changes.sync) {
+        fullscreenNeedsSync = true;
+        // 複製された操作欄には次の操作より先にイベントを登録する。
+        if (!navigating && previousRoot?.isConnected) syncWindowFullscreen(previousRoot);
+        else schedule();
       }
     });
     observer.observe(document.body, {
@@ -210,7 +269,10 @@
       state.summaryRequested = config.summaryMode === 'always';
     }
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
-    if (old.windowFullscreen && !config.windowFullscreen) windowFullscreen.clear();
+    if (old.windowFullscreen !== config.windowFullscreen) {
+      fullscreenNeedsSync = config.windowFullscreen;
+      if (!config.windowFullscreen) windowFullscreen.clear();
+    }
     if (!config.openChatReplays) {
       cancelChatRetry();
       stopChatTeaserScrollGuard?.();

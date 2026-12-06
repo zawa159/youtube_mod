@@ -114,20 +114,39 @@ async function checkSavePanel(page) {
       '<button aria-label="閉じる">閉じる</button></ytd-add-to-playlist-renderer></tp-yt-paper-dialog></ytd-popup-container>',
     ].join(''));
     const dialog = document.querySelector('tp-yt-paper-dialog');
-    document.querySelector('#actions button').onclick = () => { dialog.hidden = false; };
-    dialog.querySelector('button').onclick = () => { dialog.hidden = true; };
+    const save = document.querySelector('#actions button');
+    const response = [];
+    let hoverStarted;
+    const listeners = new AbortController();
+    window.addEventListener('mouseover', event => {
+      if (event.target === save) hoverStarted = performance.now();
+    }, { capture: true, signal: listeners.signal });
+    const observer = new MutationObserver(() => {
+      if (!dialog.hidden && hoverStarted !== undefined) response.push(performance.now() - hoverStarted);
+    });
+    observer.observe(dialog, { attributes: true, attributeFilter: ['hidden'] });
+    const close = dialog.querySelector('button');
+    save.onclick = () => { dialog.hidden = false; };
+    close.onclick = () => { dialog.hidden = true; };
+    window.readPerformanceSaveResponse = () => {
+      listeners.abort();
+      observer.disconnect();
+      save.onclick = null;
+      close.onclick = null;
+      delete window.readPerformanceSaveResponse;
+      return response;
+    };
   });
   const panel = page.locator('tp-yt-paper-dialog');
   const button = page.locator('#actions button');
-  const times = [];
   for (let n = 0; n < 3; n++) {
-    const start = performance.now();
     await button.hover();
     await expect(panel).toBeVisible();
-    times.push(performance.now() - start);
     await page.mouse.move(50, 500);
     await expect(panel).toBeHidden();
   }
+  const times = await page.evaluate(() => window.readPerformanceSaveResponse());
+  assert.equal(times.length, 3);
   return times.sort((a, b) => a - b)[1];
 }
 
@@ -143,6 +162,11 @@ async function measure(context) {
     const page = tabs[0];
     await page.bringToFront();
     const session = await context.newCDPSession(page);
+    const browserSession = await context.browser().newBrowserCDPSession();
+    const sampleCpu = async () => {
+      const { processInfo } = await browserSession.send('SystemInfo.getProcessInfo');
+      return 1000 * processInfo.reduce((total, { cpuTime }) => total + cpuTime, 0);
+    };
     const contexts = [];
     session.on('Runtime.executionContextCreated', ({ context }) => contexts.push(context));
     await session.send('Runtime.enable');
@@ -159,16 +183,21 @@ async function measure(context) {
     const delta = (start, end) => Object.fromEntries(Object.keys(start).map(key => [key, end[key] - start[key]]));
     await page.waitForTimeout(3200);
     const idleStart = await rendererMetrics(session);
+    const idleCpu = await sampleCpu();
     const idleCounters = await counters();
     await page.waitForTimeout(1000);
-    const idle = { ...delta(idleStart, await rendererMetrics(session)), ...delta(idleCounters, await counters()) };
+    const idle = { ...delta(idleStart, await rendererMetrics(session)), ...delta(idleCounters, await counters()),
+      cpuMs: await sampleCpu() - idleCpu };
 
     const workStart = await rendererMetrics(session);
+    const workStartedAt = performance.now();
+    const workCpu = await sampleCpu();
     const workCounters = await counters();
     const latency = await page.evaluate(async () => {
       const original = document.querySelector('ytd-watch-flexy').cloneNode(true);
       const ad = document.body.appendChild(document.createElement('aside'));
       const delays = [];
+      const frameDelays = [];
       for (let step = 0; step < 12; step++) {
         const id = String(step + 1).padStart(11, '0');
         document.dispatchEvent(new Event('yt-navigate-start'));
@@ -176,8 +205,28 @@ async function measure(context) {
         const replacement = original.cloneNode(true);
         replacement.setAttribute('video-id', id);
         replacement.toggleAttribute('theater', step % 2 === 1);
-        if (step % 4 === 0) replacement.querySelector('#chat')?.remove();
-        if (step % 4 === 2) replacement.setAttribute('data-premiere', '');
+        const chat = replacement.querySelector('#chat');
+        const teaser = replacement.querySelector('#teaser-carousel');
+        const premiere = step % 3 !== 1 && step % 4 === 2;
+        if (premiere) {
+          const markup = chat.outerHTML;
+          chat.remove();
+          teaser.querySelector('button').addEventListener('click', () => {
+            setTimeout(() => replacement.querySelector('#secondary-inner').insertAdjacentHTML('afterbegin', markup), 60);
+          }, { once: true });
+        } else {
+          teaser.remove();
+          if (step % 4 === 0) chat.remove();
+          else if (step % 3 === 2) {
+            // 旧形式のライブアーカイブでは、折りたたまれたチャットをボタンで展開する。
+            chat.setAttribute('collapsed', '');
+            chat.insertAdjacentHTML('beforeend', '<button aria-label="Show chat replay">Open</button>');
+            chat.querySelector('button').addEventListener('click', event => {
+              chat.removeAttribute('collapsed');
+              event.currentTarget.remove();
+            }, { once: true });
+          }
+        }
         document.querySelector('ytd-watch-flexy').replaceWith(replacement);
         document.dispatchEvent(new Event('yt-navigate-finish'));
 
@@ -185,6 +234,15 @@ async function measure(context) {
         const control = replacement.querySelector('.ytp-right-controls');
         const next = control.cloneNode(true);
         const clone = next.querySelector('.ytmod-window-fullscreen-button');
+        const ready = new Promise(resolve => {
+          const observer = new MutationObserver(() => {
+            const button = next.querySelector('.ytmod-window-fullscreen-button');
+            if (!button || button === clone) return;
+            observer.disconnect();
+            resolve(performance.now() - started);
+          });
+          observer.observe(next, { childList: true });
+        });
         const started = performance.now();
         control.replaceWith(next);
         for (let n = 0; n < 100; n++) {
@@ -196,10 +254,11 @@ async function measure(context) {
         await new Promise(requestAnimationFrame);
         const button = next.querySelector('.ytmod-window-fullscreen-button');
         if (!button || button === clone) throw new Error('control was not synchronized before animation frame');
-        delays.push(performance.now() - started);
+        frameDelays.push(performance.now() - started);
+        delays.push(await ready);
         await new Promise(resolve => setTimeout(resolve, 120));
       }
-      return delays;
+      return { delays, frameDelays };
     });
     await page.keyboard.press('Shift+F');
     await expect(page.locator('#movie_player:popover-open')).toHaveCount(1);
@@ -208,7 +267,12 @@ async function measure(context) {
     await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
     await page.evaluate(() => document.exitFullscreen());
     const saveResponseMs = await checkSavePanel(page);
-    const work = { ...delta(workStart, await rendererMetrics(session)), ...delta(workCounters, await counters()) };
+    const remaining = 8000 - (performance.now() - workStartedAt);
+    assert.ok(remaining > 0, 'Scenario did not finish within the measurement window');
+    await page.waitForTimeout(remaining);
+    const work = { ...delta(workStart, await rendererMetrics(session)), ...delta(workCounters, await counters()),
+      cpuMs: await sampleCpu() - workCpu };
+    await browserSession.detach();
 
     await page.evaluate(() => {
       const root = document.querySelector('ytd-watch-flexy');
@@ -224,11 +288,12 @@ async function measure(context) {
     const heap = await session.send('Runtime.getHeapUsage');
     const detached = await session.send('DOM.getDetachedDomNodes');
     const detachedRoot = detached.detachedNodes.find(({ treeNode }) => treeNode.attributes?.includes('performance-removed-root'));
+    const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
     return {
       idle, work, ...memory, heapBytes: heap.usedSize,
       detachedRoot: Boolean(detachedRoot), detachedNodes: detached.detachedNodes.length,
       activeTimers: (await counters()).activeTimers, activeObservers: (await counters()).activeObservers,
-      responseMs: latency.sort((a, b) => a - b)[Math.floor(latency.length / 2)], saveResponseMs,
+      responseMs: median(latency.delays), frameResponseMs: median(latency.frameDelays), saveResponseMs,
     };
   } finally {
     await Promise.all(tabs.map(page => page.close()));

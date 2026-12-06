@@ -663,6 +663,43 @@ test('SPA遷移と操作欄再生成後に最大化状態を残さず、ボタ�
   await expect(watchPlayer(page)).not.toHaveAttribute('popover');
 });
 
+test('PERF-YTM-02 操作欄だけの再生成と拡張ボタンの撤去に描画前に追従する', async ({ extension: { context } }) => {
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  const toggle = windowToggle(page);
+  await expect(toggle).toBeVisible();
+  const results = await page.evaluate(async () => {
+    const controls = document.querySelector('.ytp-right-controls');
+    const copy = controls.cloneNode(true);
+    const clonedButton = copy.querySelector('.ytmod-window-fullscreen-button');
+    controls.replaceWith(copy);
+    const decoration = document.body.appendChild(document.createElement('div'));
+    for (let n = 0; n < 80; n++) {
+      const span = decoration.appendChild(document.createElement('span'));
+      span.toggleAttribute('hidden', true);
+      span.remove();
+    }
+    await new Promise(requestAnimationFrame);
+    const replacedButton = copy.querySelector('.ytmod-window-fullscreen-button');
+    replacedButton?.remove();
+    await new Promise(requestAnimationFrame);
+    const restoredButton = copy.querySelector('.ytmod-window-fullscreen-button');
+    return { removedCopy: !clonedButton.isConnected, restored: Boolean(restoredButton) };
+  });
+  expect(results).toEqual({ removedCopy: true, restored: true });
+  await expect(toggle).toHaveCount(1);
+  await toggle.click();
+  await expectViewportPlayer(page);
+  await page.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+  const root = page.locator('ytd-watch-flexy');
+  await root.evaluate(node => { node.hidden = true; });
+  await expect(page.locator('.ytmod-window-fullscreen-button')).toHaveCount(0);
+  await root.evaluate(node => { node.hidden = false; });
+  await expect(toggle).toBeVisible();
+});
+
 for (const { name, saved, enabled } of [
   { name: '新規インストール', saved: undefined, enabled: true },
   { name: '設定項目が未保存', saved: { hiddenThanks: false }, enabled: true },
