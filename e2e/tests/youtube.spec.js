@@ -175,14 +175,18 @@ for (const theater of [false, true]) {
 const windowToggle = page => page.getByRole('button', { name: 'ウィンドウ内フルスクリーン', exact: true });
 const watchPlayer = page => page.locator('#movie_player');
 
-async function changeWindowFullscreen(extension, enabled) {
-  const popup = await extension.context.newPage();
-  await popup.goto(popupUrl(extension.worker));
-  const setting = popup.getByRole('checkbox', { name: 'ウィンドウ内フルスクリーン' });
-  await expect(setting).toBeEnabled();
-  await setting.setChecked(enabled);
-  await expect(popup.locator('#status')).toHaveText('保存しました');
+const windowFullscreenSetting = popup => popup.getByRole('checkbox', { name: 'ウィンドウ内フルスクリーン' });
+
+async function openSettings({ context, worker }) {
+  const popup = await context.newPage();
+  await popup.goto(popupUrl(worker));
+  await expect(windowFullscreenSetting(popup)).toBeEnabled();
   return popup;
+}
+
+async function setWindowFullscreen(popup, enabled) {
+  await windowFullscreenSetting(popup).setChecked(enabled);
+  await expect(popup.locator('#status')).toHaveText('保存しました');
 }
 
 async function expectViewportPlayer(page) {
@@ -265,7 +269,8 @@ function setupWindowFullscreenResizeFixture() {
 }
 
 async function prepareWindowResizeWatch(extension, theater) {
-  const popup = await changeWindowFullscreen(extension, true);
+  const popup = await openSettings(extension);
+  await expect(windowFullscreenSetting(popup)).toBeChecked();
   // チャット移動の再計算を除き、ウィンドウ内全画面の解除の作用を測る。
   await popup.getByRole('checkbox', { name: 'チャット移動・シアター拡幅' }).uncheck();
   await expect(popup.locator('#status')).toHaveText('保存しました');
@@ -361,8 +366,6 @@ test('BUG-17 リサイズ後の Shift+F 解除は現在の viewport で復元し
 });
 
 test('通常モードで同じプレイヤーを最大化し、ボタンと Escape で復元する', async ({ extension }) => {
-  const popup = await changeWindowFullscreen(extension, true);
-  await popup.close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const player = watchPlayer(page);
@@ -394,7 +397,6 @@ test('通常モードで同じプレイヤーを最大化し、ボタンと Esca
 });
 
 test('シアターモードからの最大化と復元、標準シアター切替との共存', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const root = page.locator('ytd-watch-flexy');
@@ -418,7 +420,6 @@ test('シアターモードからの最大化と復元、標準シアター切�
 });
 
 test('標準フルスクリーンへ切り替え、終了後はウィンドウ内ボタンが戻る', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const toggle = windowToggle(page);
@@ -433,7 +434,6 @@ test('標準フルスクリーンへ切り替え、終了後はウィンドウ�
 });
 
 test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const toggle = windowToggle(page);
@@ -507,7 +507,6 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
 });
 
 test('Shift+F で開閉し、長押しと標準の F キーを区別する', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.addInitScript(() => {
     // Shift の有無に関係なく F を受け取るプレイヤー側の処理を模擬する。
@@ -552,7 +551,6 @@ test('Shift+F で開閉し、長押しと標準の F キーを区別する', asy
 });
 
 test('Shift+F は文字入力、IME 変換、他の修飾キーの操作を妨げない', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   await expect(windowToggle(page)).toBeVisible();
@@ -588,6 +586,8 @@ test('Shift+F は文字入力、IME 変換、他の修飾キーの操作を妨�
 });
 
 test('Shift+F は SPA 遷移と設定変更後も有効な視聴ページでのみ動作する', async ({ extension }) => {
+  const popup = await openSettings(extension);
+  await setWindowFullscreen(popup, false);
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const player = watchPlayer(page);
@@ -596,7 +596,8 @@ test('Shift+F は SPA 遷移と設定変更後も有効な視聴ページでの�
   await page.keyboard.press('Shift+F');
   await expect(player).not.toHaveAttribute('popover');
 
-  await (await changeWindowFullscreen(extension, true)).close();
+  await setWindowFullscreen(popup, true);
+  await page.bringToFront();
   await expect(toggle).toBeVisible();
   for (const id of ['lmnopqrstuv', 'wxyz1234567']) {
     await page.keyboard.press('Shift+F');
@@ -621,14 +622,14 @@ test('Shift+F は SPA 遷移と設定変更後も有効な視聴ページでの�
     await page.keyboard.press('Shift+F');
     await expect(player).not.toHaveAttribute('popover');
   }
-  await (await changeWindowFullscreen(extension, false)).close();
+  await setWindowFullscreen(popup, false);
+  await popup.close();
   await expect(toggle).toHaveCount(0);
   await page.keyboard.press('Shift+F');
   await expect(player).not.toHaveAttribute('popover');
 });
 
 test('SPA遷移と操作欄再生成後に最大化状態を残さず、ボタンを一つだけ表示する', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const toggle = windowToggle(page);
@@ -662,31 +663,67 @@ test('SPA遷移と操作欄再生成後に最大化状態を残さず、ボタ�
   await expect(watchPlayer(page)).not.toHaveAttribute('popover');
 });
 
-test('既定では無効で、設定の保存・反映と最大化中の無効化ができる', async ({ extension }) => {
+for (const { name, saved, enabled } of [
+  { name: '新規インストール', saved: undefined, enabled: true },
+  { name: '設定項目が未保存', saved: { hiddenThanks: false }, enabled: true },
+  { name: 'ON が保存済み', saved: { windowFullscreen: true }, enabled: true },
+  { name: 'OFF が保存済み', saved: { windowFullscreen: false }, enabled: false },
+]) {
+  test(`ウィンドウ内全画面の設定を読み込む（${name}）`, async ({ extension }) => {
+    const { context, worker } = extension;
+    if (saved !== undefined) {
+      await worker.evaluate(value => chrome.storage.local.set({ youtubeModSettings: value }), saved);
+    }
+
+    const popup = await openSettings(extension);
+    await expect(windowFullscreenSetting(popup)).toBeChecked({ checked: enabled });
+    const page = await context.newPage();
+    await page.goto(watchUrl);
+    await expect(page.locator('#chat')).toBeVisible();
+    if (enabled) {
+      await expect(windowToggle(page)).toBeVisible();
+      await expect(windowToggle(page)).toHaveAttribute('aria-pressed', 'false');
+    } else {
+      await expect(windowToggle(page)).toHaveCount(0);
+    }
+    await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+    await expect(page.locator(':fullscreen')).toHaveCount(0);
+    expect(await worker.evaluate(async () => (
+      await chrome.storage.local.get('youtubeModSettings')
+    ).youtubeModSettings)).toEqual(saved);
+  });
+}
+
+test('設定の ON/OFF が保存され、OFF にすると最大化中でも解除する', async ({ extension }) => {
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
-  await expect(page.locator('#chat')).toBeVisible();
-  await expect(windowToggle(page)).toHaveCount(0);
+  const toggle = windowToggle(page);
+  await expect(toggle).toBeVisible();
 
-  const popup = await changeWindowFullscreen(extension, true);
-  await page.reload();
-  await expect(windowToggle(page)).toHaveCount(1);
-  await windowToggle(page).click();
+  const popup = await openSettings(extension);
+  await setWindowFullscreen(popup, false);
+  await expect(toggle).toHaveCount(0);
+  await popup.reload();
+  await expect(windowFullscreenSetting(popup)).toBeEnabled();
+  await expect(windowFullscreenSetting(popup)).not.toBeChecked();
+
+  await setWindowFullscreen(popup, true);
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.bringToFront();
+  await toggle.click();
   await expectViewportPlayer(page);
 
   await popup.reload();
-  const setting = popup.getByRole('checkbox', { name: 'ウィンドウ内フルスクリーン' });
-  await expect(setting).toBeEnabled();
-  await expect(setting).toBeChecked();
-  await setting.uncheck();
-  await expect(popup.locator('#status')).toHaveText('保存しました');
-  await expect(windowToggle(page)).toHaveCount(0);
+  await expect(windowFullscreenSetting(popup)).toBeEnabled();
+  await expect(windowFullscreenSetting(popup)).toBeChecked();
+  await setWindowFullscreen(popup, false);
+  await expect(toggle).toHaveCount(0);
   await expect(watchPlayer(page)).not.toHaveAttribute('popover');
   await expect(page.locator('#chat')).toBeVisible();
 });
 
 test('プレイヤー側がクリックを捕捉する場合も拡張ボタンで最大化・解除できる', async ({ extension }) => {
-  await (await changeWindowFullscreen(extension, true)).close();
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   await expect(windowToggle(page)).toBeVisible();
