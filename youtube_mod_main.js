@@ -18,6 +18,7 @@
   let state = newState();
   let scheduled = null;
   let retries = [];
+  let chatRetryTimer = null;
   let lastRun = 0;
   const MIN_INTERVAL = 150;
   function newState() {
@@ -31,16 +32,35 @@
       try { func(context); } catch (error) { warn(`${func.name}:`, error); }
     }
   }
+  function cancelChatRetry() {
+    clearTimeout(chatRetryTimer);
+    chatRetryTimer = null;
+  }
   function clearRoot() {
+    cancelChatRetry();
     windowFullscreen.clear();
     stopChatTeaserScrollGuard?.();
     restore_Chat();
     if (previousRoot) {
       previousRoot.classList.remove('ytmod-menu-newline', 'ytmod-hide-thanks', 'ytmod-hide-clip');
-      clearChatClasses(previousRoot);
+      clearChatClasses(previousRoot, previousRoot.isConnected);
     }
     previousRoot = null;
     syncFullscreenChat(null);
+  }
+  function resetReplacedRoot() {
+    clearRoot();
+    // 同一動画の表示形式は引き継ぎ、新しく描画された要素へ機能を適用する。
+    state = {
+      ...state, summaryOpened: false, summaryRequested: state.summaryRequested || config.summaryMode === 'always',
+      chatOpened: false, chatAttempt: null, chatTeaserRequested: false,
+    };
+  }
+  function releaseDetachedRoot() {
+    if (!previousRoot || previousRoot.isConnected) return;
+    resetReplacedRoot();
+    forgetDetachedMenus();
+    cancelPlayerResize();
   }
   function synchronizeUrl() {
     const href = location.href;
@@ -60,21 +80,12 @@
   function executeFunctions() {
     scheduled = null;
     lastRun = performance.now();
+    releaseDetachedRoot();
     synchronizeUrl();
     if (previousVideo) {
       const root = watchRoot(previousVideo);
       if (!root) { windowFullscreen.clear(); return; } // DOM生成待ち
-      if (previousRoot && root !== previousRoot) {
-        clearRoot();
-        // 同じ動画のDOMが再生成された場合のみ再適用。
-        const requested = state.summaryRequested;
-        const teaserLayout = state.chatTeaserLayout;
-        const pendingLayout = state.pendingChatTeaserLayout;
-        state = newState();
-        state.summaryRequested ||= requested;
-        state.chatTeaserLayout = teaserLayout;
-        state.pendingChatTeaserLayout = pendingLayout;
-      }
+      if (previousRoot && root !== previousRoot) resetReplacedRoot();
       previousRoot = root;
       if (config.windowFullscreen && !navigating) windowFullscreen.sync(root);
       syncFullscreenChat(root);
@@ -84,7 +95,11 @@
       if (!config.moveChat) { restore_Chat(); clearChatClasses(root); }
       const currentState = state;
       runFunctions(enabledFunctions(functionVideoArray), { root, state, retryChat: () => {
-        setTimeout(() => { if (state === currentState && config.openChatReplays) schedule(); }, 1650);
+        cancelChatRetry();
+        chatRetryTimer = setTimeout(() => {
+          chatRetryTimer = null;
+          if (state === currentState && config.openChatReplays) schedule();
+        }, 1650);
       } });
     } else {
       runFunctions(enabledFunctions(functionArray), { state });
@@ -159,6 +174,7 @@
   }
   function setupMutationObserver() {
     const observer = new MutationObserver(mutations => {
+      releaseDetachedRoot();
       if (location.href !== previousUrl) { initializePage(); return; }
       const selector = previousVideo ? WATCH_RELEVANT : config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater() ? PLAYLIST_RELEVANT : null;
       if (selector && mutations.some(mutation => relatedMutation(mutation, selector))) schedule();
@@ -195,7 +211,10 @@
     }
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
     if (old.windowFullscreen && !config.windowFullscreen) windowFullscreen.clear();
-    if (!config.openChatReplays) stopChatTeaserScrollGuard?.();
+    if (!config.openChatReplays) {
+      cancelChatRetry();
+      stopChatTeaserScrollGuard?.();
+    }
     if (!config.openChatReplays || !config.moveChat) state.pendingChatTeaserLayout = false;
     if (!old.openChatReplays && config.openChatReplays) { state.chatOpened = false; state.chatAttempt = null; state.chatTeaserRequested = false; }
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());

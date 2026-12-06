@@ -110,6 +110,14 @@ const forgetAutoMenu = () => {
   menuSwitchTimer = null;
   autoMenu = null;
 };
+const forgetDetachedMenus = () => {
+  if (hoveredMenuElement && !hoveredMenuElement.isConnected) {
+    hoveredMenuElement = null;
+    menuPoint = null;
+  }
+  if (autoMenu && !autoMenu.trigger.isConnected) forgetAutoMenu();
+  if (autoSave && !autoSave.trigger.isConnected) forgetAutoSave();
+};
 const resolveAutoPopup = () => {
   if (!autoMenu) return null;
   // YouTubeのポップアップはトリガーとは別のDOMに遅れて生成される場合がある。

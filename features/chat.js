@@ -162,10 +162,14 @@ const suppressChatLayoutAnchoring = () => {
 };
 let resizeTimers = [];
 let resizeReason = null;
-// プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
-const refreshPlayerSize = (reason = 'chat-layout') => {
+const cancelPlayerResize = () => {
   resizeTimers.forEach(clearTimeout);
   resizeTimers = [];
+  resizeReason = null;
+};
+// プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
+const refreshPlayerSize = (reason = 'chat-layout') => {
+  cancelPlayerResize();
   resizeReason = reason;
   resizeTimers = [0, 180, 500].map(delay => setTimeout(() => {
     chatDiagnostic('resize:before', { delay, reason });
@@ -185,8 +189,8 @@ const restore_Chat = () => {
   if (!chatMove) return;
   const { root, container, origin, next, destination } = chatMove;
   chatMove = null;
-  clearChatClasses(root);
-  if (!container.isConnected || container.parentNode !== destination) return;
+  clearChatClasses(root, root.isConnected);
+  if (!root.isConnected || !container.isConnected || container.parentNode !== destination) return;
   const theater = isTheaterMode(root) || isFullscreenMode(root);
   const panel = root.querySelector('#panels-full-bleed-container');
   let parent = origin;
@@ -205,11 +209,7 @@ const move_Chat = ({ root, state }) => {
   const nativeLayout = state.chatTeaserLayout && !theater;
   if (nativeLayout) {
     clearChatClasses(root, false);
-    if (resizeReason === 'chat-layout') {
-      resizeTimers.forEach(clearTimeout);
-      resizeTimers = [];
-      resizeReason = null;
-    }
+    if (resizeReason === 'chat-layout') cancelPlayerResize();
   }
   const chat = getChat(root);
   const container = chat?.closest('#chat-container') ?? chat;

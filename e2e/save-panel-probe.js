@@ -2,7 +2,7 @@
   'use strict';
 
   const manifest = globalThis.chrome?.runtime?.getManifest?.();
-  const supportedVersions = ['1.2.0.1', '1.2.0.2', '1.3.0', '1.3.0.1', '1.3.0.2', '1.3.0.3', '1.3.0.4', '1.3.1'];
+  const supportedVersions = ['1.2.0.1', '1.2.0.2', '1.3.0', '1.3.0.1', '1.3.0.2', '1.3.0.3', '1.3.0.4', '1.3.1', '1.3.1.1'];
   if (typeof checkAutoSave !== 'function' || typeof saveTimer === 'undefined' ||
       !supportedVersions.includes(manifest?.version)) {
     console.warn(`YouTube の動画タブの Console で、実行コンテキストを Youtube_mod（対応版 ${supportedVersions.join('、')}）に切り替えてください。`);

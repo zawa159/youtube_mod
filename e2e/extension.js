@@ -3,15 +3,15 @@ const { chromium } = require('@playwright/test');
 
 const extensionPath = path.resolve(__dirname, '..');
 
-function launchExtension(profilePath, headless, extraArgs = []) {
+function launchExtension(profilePath, headless, extraArgs = [], loadPath = extensionPath) {
   return chromium.launchPersistentContext(profilePath, {
     channel: 'chromium',
     headless,
     viewport: null,
     args: [
       ...extraArgs,
-      `--disable-extensions-except=${extensionPath}`,
-      `--load-extension=${extensionPath}`,
+      `--disable-extensions-except=${loadPath}`,
+      `--load-extension=${loadPath}`,
     ],
   });
 }

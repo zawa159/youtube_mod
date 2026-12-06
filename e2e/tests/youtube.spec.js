@@ -936,6 +936,95 @@ async function savePanelPage(context, options = {}) {
   return { page, root: page.locator('ytd-watch-flexy'), action, save, menu, dialog, moveTo, events };
 }
 
+test('PERF-YTM-01 同一URLで切断された視聴ルートを解放し、再生成後に操作できる', async ({ extension: { context } }) => {
+  const page = await context.newPage();
+  await page.goto(watchUrl);
+  await expect(page.locator('#chat')).toBeVisible();
+  // 模擬ページが元のティーザーボタンを保持するため、同一動画の複製を撤去の対象にする。
+  await page.evaluate(() => {
+    const root = document.querySelector('ytd-watch-flexy');
+    const clone = root.cloneNode(true);
+    clone.setAttribute('theater', '');
+    root.replaceWith(clone);
+    clone.querySelector('ytd-watch-metadata').insertAdjacentHTML('afterbegin',
+      '<div id="actions" style="position:fixed;top:50px;left:20px"><button aria-label="再生リストに保存">保存</button></div>');
+    document.body.insertAdjacentHTML('beforeend', '<ytd-popup-container><tp-yt-paper-dialog hidden ' +
+      'style="position:fixed;top:120px;left:160px;display:block"><ytd-add-to-playlist-renderer>保存先</ytd-add-to-playlist-renderer>' +
+      '</tp-yt-paper-dialog></ytd-popup-container>');
+    document.addEventListener('click', event => {
+      if (event.target.matches('#actions button')) document.querySelector('tp-yt-paper-dialog').hidden = false;
+    });
+  });
+  const save = page.getByRole('button', { name: '再生リストに保存' });
+  const dialog = page.locator('tp-yt-paper-dialog');
+  const initialUrl = page.url();
+  await expect(page.locator('.ytmod-window-fullscreen-button')).toBeVisible();
+  await expect(page.locator('#chat')).toBeVisible();
+  await save.hover();
+  await expect(dialog).toHaveJSProperty('hidden', false);
+  const session = await context.newCDPSession(page);
+  const worlds = [];
+  session.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context));
+  await session.send('Runtime.enable');
+  const extensionWorld = worlds.find(world => world.name === 'Youtube_mod');
+  expect(extensionWorld).toBeDefined();
+  const hasPlaybackReferences = async () => {
+    const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
+      contextId: extensionWorld.id, returnByValue: true,
+      expression: 'Boolean(autoSave || autoMenu || chatMove || stopChatTeaserScrollGuard || hoveredMenuElement && !hoveredMenuElement.isConnected)',
+    });
+    expect(exceptionDetails).toBeUndefined();
+    return result.value;
+  };
+  await expect.poll(hasPlaybackReferences).toBe(true);
+  const snapshot = await page.evaluate(() => {
+    const root = document.querySelector('ytd-watch-flexy');
+    const markup = root.cloneNode(true);
+    markup.querySelector('.ytmod-window-fullscreen-button')?.remove();
+    const html = markup.outerHTML;
+    root.remove();
+    return html;
+  });
+  await expect(page.locator('ytd-watch-flexy')).toHaveCount(0);
+  expect(page.url()).toBe(initialUrl);
+  await expect.poll(hasPlaybackReferences).toBe(false);
+  await session.detach();
+
+  await page.evaluate(html => {
+    document.querySelector('tp-yt-paper-dialog').hidden = true;
+    document.body.insertAdjacentHTML('beforeend', html);
+  }, snapshot);
+  const toggle = windowToggle(page);
+  await expect(toggle).toHaveCount(1);
+  await expect(page.locator('#chat')).toBeVisible();
+  for (const [url, id] of [
+    ['/live/lmnopqrstuv', 'lmnopqrstuv'],
+    ['/live/wxyz1234567', 'wxyz1234567'],
+    ['/watch?v=abcdefghijk', 'abcdefghijk'],
+  ]) {
+    await page.evaluate(({ url, id }) => {
+      const old = document.querySelector('ytd-watch-flexy');
+      const next = old.cloneNode(true);
+      next.querySelector('.ytmod-window-fullscreen-button')?.remove();
+      next.setAttribute('video-id', id);
+      document.dispatchEvent(new Event('yt-navigate-start'));
+      history.pushState(null, '', url);
+      old.replaceWith(next);
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    }, { url, id });
+    await expect(toggle).toHaveCount(1);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Shift+F');
+    await expectViewportPlayer(page);
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#chat')).toBeVisible();
+  }
+  await page.mouse.move(50, 500);
+  await save.hover();
+  await expect(dialog).toHaveJSProperty('hidden', false);
+});
+
 test('保存パネルは移動と保存先の選択を許し、範囲外に出ると自動で閉じる', async ({ extension: { context } }) => {
   const { page, save, dialog, events } = await savePanelPage(context);
   await save.hover();
