@@ -22,8 +22,7 @@
     const id = url.searchParams.get('v') ?? /^\/live\/([^/]+)\/?$/.exec(url.pathname)?.[1];
     return /^[\w-]{11}$/.test(id ?? '') ? id : null;
   }
-  function watchElements() {
-    const id = videoId();
+  function watchElements(id) {
     const roots = Array.from(document.querySelectorAll('ytd-watch-flexy'));
     const root = roots.find(element => element.getAttribute('video-id') === id && !element.hidden) ??
       roots.find(element => !element.hidden);
@@ -31,7 +30,7 @@
       root,
       player: root?.querySelector(selectors.player),
       chat: root?.querySelector(selectors.chat),
-      description: root?.querySelector(selectors.description),
+      description: root?.querySelector('#description-inline-expander, #description') ?? root?.querySelector('ytd-watch-metadata'),
     };
   }
   function geometry(element) {
@@ -47,7 +46,7 @@
     return report;
   }
 
-  function start({ variant = 'unspecified', login = 'unknown', durationMs = 9000, traceCalls = false } = {}) {
+  function start({ variant = 'unspecified', login = 'unknown', durationMs = 9000, traceCalls = false, documentStart = false } = {}) {
     stop();
     const approvedVariants = ['extension-off', 'stable', 'dev', 'move-only', 'anchor-off', 'unspecified'];
     if (!approvedVariants.includes(variant) || !['signed-in', 'signed-out', 'unknown'].includes(login)) {
@@ -76,10 +75,11 @@
     }));
 
     const sample = kind => {
-      const { root, player, chat, description } = watchElements();
+      const id = videoId();
+      const { root, player, chat, description } = watchElements(id);
       const scrolling = document.scrollingElement;
       const frame = {
-        t: time(), kind, videoId: videoId(), x: round(scrollX), y: round(scrollY),
+        t: time(), kind, videoId: id, x: round(scrollX), y: round(scrollY),
         document: scrolling && {
           scrollTop: round(scrolling.scrollTop), width: scrolling.scrollWidth, height: scrolling.scrollHeight,
           overflowAnchor: getComputedStyle(scrolling).overflowAnchor,
@@ -89,8 +89,8 @@
         chatParent: describe(chat?.parentElement),
         chatPlacementCss: Boolean(root?.classList.contains('ytmod-chat-layout')),
         wideTheaterCss: Boolean(root?.classList.contains('ytmod-theater-wide')),
-        anchorGuard: document.documentElement.classList.contains('ytmod-chat-layout-no-anchor'),
-        clickGuard: document.documentElement.classList.contains('ytmod-chat-scroll-guard'),
+        anchorGuard: document.documentElement?.classList.contains('ytmod-chat-layout-no-anchor') ?? false,
+        clickGuard: document.documentElement?.classList.contains('ytmod-chat-scroll-guard') ?? false,
       };
       if (seen?.chat !== chat || seen?.parent !== chat?.parentElement) {
         log('chat-dom', { present: Boolean(chat), parent: frame.chatParent });
@@ -113,6 +113,15 @@
     });
     on(window, 'resize', event => log('resize', { trusted: event.isTrusted }));
     on(document, 'focusin', event => log('focusin', { target: describe(event.target) }));
+    on(document, 'click', event => {
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest('#teaser-carousel')) log('chat-teaser-click', { trusted: event.isTrusted });
+      else if (event.target.closest('#description-inline-expander, #description')) {
+        log('description-click', { trusted: event.isTrusted });
+      }
+    });
+    on(document, 'DOMContentLoaded', () => log('DOMContentLoaded'));
+    on(window, 'load', event => { if (event.target === document) log('load'); });
     for (const event of ['yt-navigate-start', 'yt-navigate-finish', 'ytmod-chat-scroll-start', 'ytmod-chat-scroll-end']) {
       on(document, event, () => log(event));
     }
@@ -170,7 +179,7 @@
         const label = first ? (last.y >= before.y + threshold ? 'A' : returned ? 'B' : 'other-scroll') :
           (before.y - minY >= threshold ? 'other-scroll' : layoutChanged ? 'C' : 'no-observed-change');
         report = {
-          variant, login, viewport, traceCalls, dropped,
+          variant, login, viewport, traceCalls, documentStart, navigationStartOffsetMs: round(started), dropped,
           summary: {
             label, watchedVideoId: last.videoId, start: before, end: last, peakY, minY,
             firstDownMs: first?.t ?? null,
