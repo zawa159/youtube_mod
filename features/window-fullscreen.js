@@ -149,5 +149,9 @@ const windowFullscreen = (() => {
     if (button.hidden !== nativeFullscreen) button.hidden = nativeFullscreen;
   }
 
-  return { sync, clear };
+  function buttonChanged(node) {
+    return node === button ? !node.isConnected : node.isConnected && node.classList.contains(buttonClass);
+  }
+
+  return { sync, clear, buttonChanged };
 })();

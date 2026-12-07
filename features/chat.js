@@ -149,18 +149,32 @@ const moveChatNode = (parent, node, before) => {
   parent.insertBefore(node, before);
 };
 let chatMove = null;
-let resizeTimers = [];
+const resizeTimers = new Map();
 let resizeReason = null;
+const cancelPlayerResize = () => {
+  for (const timer of resizeTimers.values()) clearTimeout(timer);
+  resizeTimers.clear();
+  resizeReason = null;
+};
 // プレイヤーの内部サイズ計算を更新する。無限の resize 連鎖を防ぐため、変更時だけ呼ぶ。
 const refreshPlayerSize = (reason = 'chat-layout') => {
-  resizeTimers.forEach(clearTimeout);
-  resizeTimers = [];
+  // 同じ描画前に入った要求は一度の再計算にまとめる。
+  if (resizeTimers.has(0)) {
+    resizeReason = reason;
+    return;
+  }
+  cancelPlayerResize();
   resizeReason = reason;
-  resizeTimers = [0, 180, 500].map(delay => setTimeout(() => {
-    chatDiagnostic('resize:before', { delay, reason });
-    window.dispatchEvent(new Event('resize'));
-    chatDiagnostic('resize:after', { delay, reason });
-  }, delay));
+  for (const delay of [0, 180, 500]) {
+    resizeTimers.set(delay, setTimeout(() => {
+      resizeTimers.delete(delay);
+      const currentReason = resizeReason;
+      chatDiagnostic('resize:before', { delay, reason: currentReason });
+      window.dispatchEvent(new Event('resize'));
+      chatDiagnostic('resize:after', { delay, reason: currentReason });
+      if (!resizeTimers.size) resizeReason = null;
+    }, delay));
+  }
 };
 const clearChatClasses = (root, resize = true) => {
   const wasWide = root.classList.contains('ytmod-theater-wide');
@@ -174,8 +188,8 @@ const restore_Chat = () => {
   if (!chatMove) return;
   const { root, container, origin, next, destination } = chatMove;
   chatMove = null;
-  clearChatClasses(root);
-  if (!container.isConnected || container.parentNode !== destination) return;
+  clearChatClasses(root, root.isConnected);
+  if (!root.isConnected || !container.isConnected || container.parentNode !== destination) return;
   const theater = isTheaterMode(root) || isFullscreenMode(root);
   const panel = root.querySelector('#panels-full-bleed-container');
   let parent = origin;
@@ -194,11 +208,7 @@ const move_Chat = ({ root, state }) => {
   const nativeLayout = state.chatTeaserLayout && !theater;
   if (nativeLayout) {
     clearChatClasses(root, false);
-    if (resizeReason === 'chat-layout') {
-      resizeTimers.forEach(clearTimeout);
-      resizeTimers = [];
-      resizeReason = null;
-    }
+    if (resizeReason === 'chat-layout') cancelPlayerResize();
   }
   const chat = getChat(root);
   const container = chat?.closest('#chat-container') ?? chat;
