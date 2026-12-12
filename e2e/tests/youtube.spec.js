@@ -1292,3 +1292,120 @@ test('保存パネル診断が拡張コンテキストで閉鎖要求とタイ�
     expect.objectContaining({ type: 'event', event: 'click', trusted: true, duringSaveTimer: null }),
   ]));
 });
+
+const startupChatCases = [
+  { name: '通常モードから手動でシアターへ切替', theater: false },
+  { name: '初期シアターで自動展開', theater: true },
+  { name: '初期シアターで概要欄の直後に自動展開', theater: true, summary: true },
+  { name: '初期シアターで早期に手動展開', theater: true, manual: true, delayed: true },
+  { name: '初期シアターでプレイヤーの初期化が遅れる', theater: true, delayed: true },
+  { name: '初期シアターで初期化後に手動展開', theater: true, manual: true },
+];
+
+for (const scenario of startupChatCases) {
+  test('BUG-11 初期配置 ' + scenario.name, async ({ extension }, testInfo) => {
+    const { context, worker } = extension;
+    await worker.evaluate(({ summary, manual }) => chrome.storage.local.set({
+      youtubeModSettings: { summaryMode: summary ? 'always' : 'off', openChatReplays: !manual },
+    }), scenario);
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    const template = await readFile(path.join(__dirname, 'fixtures', 'watch.html'), 'utf8');
+    const fixture = template
+      .replace('<ytd-watch-flexy video-id=', '<ytd-watch-flexy ' + (scenario.theater ? 'theater ' : '') + 'video-id=')
+      .replace('id="fixture-player-slot"', 'id="full-bleed-container"')
+      .replace('id="movie_player"', 'id="movie_player"' + (scenario.delayed ? ' style="width:0"' : ''))
+      .replace('height: 900px', 'height: 40px')
+      .replace('    <div id="teaser-carousel">', '    <div id="description"><button id="expand">もっと見る</button></div>\n    <div id="teaser-carousel">')
+      .replace('<div id="secondary-inner"></div>', '<div id="secondary-inner"></div><div id="panels-full-bleed-container"></div>');
+    await page.route(watchUrl, route => route.fulfill({ body: fixture, contentType: 'text/html; charset=utf-8' }));
+
+    await page.addInitScript(() => {
+      const trace = window.initialChatTrace = { clicks: [], scroll: [], resizeWidths: [] };
+      document.addEventListener('ytmod-chat-scroll-start', () => trace.clicks.push('guard'));
+      window.addEventListener('scroll', () => trace.scroll.push(scrollY), true);
+      window.addEventListener('resize', event => {
+        if (!event.isTrusted) trace.resizeWidths.push(document.querySelector('#movie_player').offsetWidth);
+      });
+      document.addEventListener('click', event => {
+        if (event.target.id === 'expand') {
+          trace.clicks.push('summary');
+          event.target.parentElement.innerHTML = '<div>展開後の概要欄</div>';
+        }
+        if (event.target.id !== 'teaser') return;
+        event.stopImmediatePropagation();
+        trace.clicks.push(event.isTrusted ? 'manual' : 'auto');
+        const panel = document.querySelector('#panels-full-bleed-container');
+        panel.innerHTML = '<ytd-live-chat-frame id="chat"><button id="fixture-close">チャットを閉じる</button></ytd-live-chat-frame>';
+        panel.querySelector('#fixture-close').onclick = event => event.currentTarget.closest('#chat').remove();
+      }, true);
+    });
+
+    try {
+      await page.goto(watchUrl);
+      const root = page.locator('ytd-watch-flexy');
+      const player = page.locator('#movie_player');
+      if (scenario.manual) {
+        if (!scenario.delayed) await expect.poll(() => player.evaluate(node => node.offsetWidth)).toBe(740);
+        await page.locator('#teaser').click();
+      }
+      await expect(page.locator('#chat')).toBeVisible();
+      let scrollBeforeLayout = 0;
+      if (scenario.delayed) {
+        const nativeChat = page.locator('#panels-full-bleed-container #chat');
+        await expect(nativeChat).toBeVisible();
+        await expect(root).not.toHaveClass(/ytmod-(?:chat-layout|theater-wide)/);
+        if (scenario.manual) {
+          await page.mouse.move(940, 620);
+          await page.mouse.wheel(0, 100);
+          await expect.poll(() => page.evaluate(() => scrollY)).toBe(100);
+          scrollBeforeLayout = 100;
+        }
+        // style だけを変更し、既存の 3 秒までの初期化再試行後にも ResizeObserver で再開できることを確認する。
+        if (!scenario.manual) {
+          await expect.poll(() => page.evaluate(() => performance.now() - performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd))
+            .toBeGreaterThan(3200);
+        }
+        await expect(nativeChat).toBeVisible();
+        expect((await page.evaluate(() => initialChatTrace)).resizeWidths).toEqual([]);
+        if (scenario.manual) {
+          await player.evaluate(node => { node.style.width = ''; });
+        } else {
+          const stillNative = await player.evaluate(async node => {
+            node.style.width = '';
+            const animation = node.animate([{ width: '480px' }, { width: '740px' }], { duration: 350 });
+            await animation.finished;
+            return Boolean(document.querySelector('#panels-full-bleed-container #chat'));
+          });
+          expect(stillNative).toBe(true);
+        }
+      }
+      if (!scenario.theater) {
+        await expect(page.locator('#secondary-inner #chat')).toBeVisible();
+        await expect(root).not.toHaveClass(/ytmod-theater-wide/);
+        await page.getByRole('button', { name: 'シアター切替' }).click();
+      }
+
+      await expect(root).toHaveClass(/ytmod-theater-wide/);
+      await expect(page.locator('#secondary-inner #chat')).toBeVisible();
+      await expect.poll(() => page.evaluate(() => initialChatTrace.resizeWidths)).toEqual([1000, 1000, 1000]);
+      const trace = await page.evaluate(() => initialChatTrace);
+      expect(trace.clicks).toEqual([
+        ...(scenario.summary ? ['summary'] : []),
+        ...(scenario.manual ? ['manual'] : ['guard', 'auto']),
+      ]);
+      expect(trace.scroll).toEqual(scrollBeforeLayout ? [scrollBeforeLayout] : []);
+      expect(await page.evaluate(() => scrollY)).toBe(scrollBeforeLayout);
+
+      await page.getByRole('button', { name: 'チャットを閉じる' }).click();
+      await expect(page.locator('#chat')).toHaveCount(0);
+      await expect(root).not.toHaveClass(/ytmod-theater-wide/);
+      expect((await page.evaluate(() => initialChatTrace.clicks)).filter(event => event === 'auto' || event === 'manual')).toHaveLength(1);
+    } finally {
+      if (!page.isClosed()) {
+        const trace = await page.evaluate(() => window.initialChatTrace).catch(() => null);
+        await testInfo.attach('startup-chat-trace', { body: JSON.stringify(trace, null, 2), contentType: 'application/json' });
+      }
+    }
+  });
+}
