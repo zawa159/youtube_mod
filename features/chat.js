@@ -110,6 +110,7 @@ const open_chat_replays = ({ root, state, retryChat }) => {
       // これはクリック要求済みの記録であり、実際の展開成功の判定とは区別する。
       state.chatTeaserRequested = true;
       state.chatTeaserLayout = true;
+      state.pendingChatTeaserLayout = YOUTUBE_MOD.config.moveChat;
       clickChatTeaser(root, teaser);
       YOUTUBE_MOD.debug('チャットカード展開要求');
       return;
@@ -149,6 +150,16 @@ const moveChatNode = (parent, node, before) => {
   parent.insertBefore(node, before);
 };
 let chatMove = null;
+let chatLayoutAnchorFrame;
+const suppressChatLayoutAnchoring = () => {
+  const html = document.documentElement;
+  html.classList.add('ytmod-chat-layout-no-anchor');
+  cancelAnimationFrame(chatLayoutAnchorFrame);
+  // チャット配置と拡幅をブラウザーが反映した後にスクロールアンカーを戻す。
+  chatLayoutAnchorFrame = requestAnimationFrame(() => {
+    chatLayoutAnchorFrame = requestAnimationFrame(() => html.classList.remove('ytmod-chat-layout-no-anchor'));
+  });
+};
 const resizeTimers = new Map();
 let resizeReason = null;
 const cancelPlayerResize = () => {
@@ -200,10 +211,45 @@ const restore_Chat = () => {
   moveChatNode(parent, container, before);
   refreshPlayerSize();
 };
-const move_Chat = ({ root, state }) => {
+// 初期シアターではネイティブのチャット配置のまま、関連要素のサイズが落ち着くのを待つ。
+const INITIAL_CHAT_LAYOUT_QUIET_MS = 120;
+let initialChatLayout = null;
+const cancelInitialChatLayout = () => {
+  if (!initialChatLayout) return;
+  initialChatLayout.observer.disconnect();
+  clearTimeout(initialChatLayout.timer);
+  initialChatLayout = null;
+};
+const initialChatLayoutReady = (root, container, destination, schedule) => {
+  const player = root.querySelector('#movie_player');
+  if (!initialChatLayout || initialChatLayout.player !== player || initialChatLayout.container !== container ||
+      initialChatLayout.destination !== destination) {
+    cancelInitialChatLayout();
+    if (!player) return false;
+    const pending = { player, container, destination, ready: false, timer: null };
+    pending.observer = new ResizeObserver(() => {
+      pending.ready = false;
+      clearTimeout(pending.timer);
+      if (!player.offsetWidth || !player.offsetHeight) return;
+      pending.timer = setTimeout(() => {
+        pending.ready = true;
+        schedule();
+      }, INITIAL_CHAT_LAYOUT_QUIET_MS);
+    });
+    initialChatLayout = pending;
+    for (const node of [player, container, destination]) pending.observer.observe(node, { box: 'border-box' });
+    chatDiagnostic('layout:waiting-for-native-size');
+  }
+  if (!initialChatLayout.ready) return false;
+  cancelInitialChatLayout();
+  chatDiagnostic('layout:native-size-ready');
+  return true;
+};
+const move_Chat = ({ root, state, schedule }) => {
   // BUG-11: 新形式の通常モードはDOM移動のみでスクロールを防ぐ。
   // シアターでは従来の拡幅とチャット配置を維持する。
   const theater = isTheaterMode(root);
+  if (!theater) cancelInitialChatLayout();
   state.chatTeaserLayout ||= state.chatTeaserRequested || hasChatTeaser(root);
   const nativeLayout = state.chatTeaserLayout && !theater;
   if (nativeLayout) {
@@ -216,12 +262,23 @@ const move_Chat = ({ root, state }) => {
   const fullscreen = isFullscreenMode(root);
   if (chatMove && (chatMove.root !== root || chatMove.container !== container || chatMove.destination !== destination || fullscreen)) restore_Chat();
   if (!chat || !container || !destination || fullscreen || container.contains(destination) || !YOUTUBE_MOD.visible(destination)) {
+    cancelInitialChatLayout();
     clearChatClasses(root); return;
   }
   // YouTubeが切替時にチャットをパネルへ戻した場合にも再配置する。
   const panel = root.querySelector('#panels-full-bleed-container');
   if (panel?.contains(container)) panel.classList.remove('ytmod-empty-chat-panel');
-  if (!YOUTUBE_MOD.visible(chat)) { clearChatClasses(root); return; }
+  if (!YOUTUBE_MOD.visible(chat)) {
+    cancelInitialChatLayout();
+    clearChatClasses(root); return;
+  }
+  if (state.initialTheater && state.chatTeaserLayout) {
+    if (!initialChatLayoutReady(root, container, destination, schedule)) return;
+    state.initialTheater = false;
+  }
+  // パネルの生成がクリック用ガードより遅れても、最初のシアター配置時の補正を防ぐ。
+  if (state.pendingChatTeaserLayout && theater) suppressChatLayoutAnchoring();
+  state.pendingChatTeaserLayout = false;
   const oldWide = root.classList.contains('ytmod-theater-wide');
   const wasMoved = container.parentNode !== destination || destination.firstElementChild !== container;
   if (!chatMove || (container.parentNode !== destination && container.parentNode)) {

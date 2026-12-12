@@ -170,6 +170,9 @@ html.ytmod-chat-scroll-guard, html.ytmod-chat-scroll-guard body {
   scroll-behavior: auto !important;
 }
 
+/* 遅れて生成されたシアターのチャットを初回配置する間だけ、文書の自動補正を止める。 */
+html.ytmod-chat-layout-no-anchor { overflow-anchor: none !important; }
+
 /* 上端でのみ文書のスクロール範囲を一時的に制限する。
    bodyをfixedにせず通常フローを維持し、プレイヤーの再配置・描画への影響を抑える。
    clipは独立したスクロールコンテナを生成しない。 */
