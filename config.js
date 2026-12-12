@@ -13,6 +13,7 @@ const YOUTUBE_MOD_DEFAULTS = Object.freeze({
   openSaveDialog: true,         // 動画ページの保存先選択をマウスオーバーで開く
   watchLaterRemoveButton: false, // 後で見るの削除メニューを開く補助ボタン（試験機能）
   windowFullscreen: true,       // 動画プレイヤーにウィンドウ内最大化ボタンを追加
+  flowChatFontSize: 80,          // ウィンドウ内フルスクリーン時の Flow Chat 本文の倍率（%）
   debug: false                  // 開発用ログ
 });
 
@@ -27,5 +28,9 @@ function normalizeYoutubeModSettings(saved) {
   }
   if (['always', 'focus', 'off'].includes(saved?.summaryMode)) result.summaryMode = saved.summaryMode;
   if (typeof saved?.chatHeight === 'number' && Number.isFinite(saved.chatHeight)) result.chatHeight = Math.max(200, Math.min(3000, Math.round(saved.chatHeight)));
+  const flowChatFontSize = saved?.flowChatFontSize;
+  if (Number.isFinite(flowChatFontSize)) {
+    result.flowChatFontSize = Math.max(30, Math.min(150, Math.round(flowChatFontSize / 5) * 5));
+  }
   return result;
 }

@@ -9,6 +9,14 @@
 <label class="setting">クリップ非表示<input type="checkbox" name="hiddenClip"></label>
 <label class="setting">概要欄の展開<select name="summaryMode"><option value="always">自動展開</option><option value="focus">フォーカス時</option><option value="off">無効</option></select></label>
 <label class="setting">ウィンドウ内フルスクリーン<input type="checkbox" name="windowFullscreen"></label>
+<div class="setting slider-setting">
+  <label for="flow-chat-font-size">Flow Chat 文字サイズ</label>
+  <div class="slider-controls">
+    <input id="flow-chat-font-size" type="range" name="flowChatFontSize" min="30" max="150" step="5" value="80">
+    <output id="flow-chat-font-size-value" for="flow-chat-font-size">80%</output>
+    <button id="reset-flow-chat-font-size" type="button" aria-label="Flow Chat 文字サイズを初期値に戻す">初期値に戻す</button>
+  </div>
+</div>
 <label class="setting">チャットを自動展開<input type="checkbox" name="openChatReplays"></label>
 <label class="setting">チャット移動・シアター拡幅<input type="checkbox" name="moveChat"></label>
 <label class="setting">全画面時にチャット非表示<input type="checkbox" name="hideFullscreenChat"></label>

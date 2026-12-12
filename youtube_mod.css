@@ -234,10 +234,10 @@ html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen .html5-video-con
   object-fit: contain !important;
   object-position: center !important;
 }
-/* Flow Chat 0.1.3 の本文を縮小し、コメントの配置と移動は維持する。 */
+/* Flow Chat 0.1.3 の本文サイズを調整し、コメントの配置と移動は維持する。 */
 #movie_player.ytmod-window-fullscreen:popover-open .html5-video-container > .ylcf-flow-message > span:last-child,
 #movie_player.ytmod-window-fullscreen:popover-open .html5-video-container > .ylcf-flow-message > div:last-child > span:nth-child(2) {
-  scale: 0.8;
+  scale: var(--ytmod-flow-chat-scale, 0.8);
   transform-origin: left center;
 }
 

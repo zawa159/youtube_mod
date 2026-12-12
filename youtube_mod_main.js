@@ -270,6 +270,11 @@
   function applySettings(saved) {
     const old = { ...config };
     Object.assign(config, normalizeYoutubeModSettings(saved));
+    if (old.flowChatFontSize !== config.flowChatFontSize) {
+      document.documentElement.style.setProperty('--ytmod-flow-chat-scale', config.flowChatFontSize / 100);
+      // 文字サイズだけを変えるときは CSS の更新で完了する。
+      if (Object.keys(config).every(key => key === 'flowChatFontSize' || old[key] === config[key])) return;
+    }
     document.documentElement.classList.toggle('ytmod-hide-fullscreen-chat', config.hideFullscreenChat);
     if (old.summaryMode !== config.summaryMode) {
       state.summaryOpened = false;

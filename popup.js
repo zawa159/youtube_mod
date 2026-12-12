@@ -2,6 +2,8 @@
 const form = document.getElementById('settings');
 const status = document.getElementById('status');
 const reset = document.getElementById('reset');
+const flowChatFontSize = form.elements.namedItem('flowChatFontSize');
+const flowChatFontSizeValue = document.getElementById('flow-chat-font-size-value');
 let settings = { ...YOUTUBE_MOD_DEFAULTS };
 let saveQueue = Promise.resolve();
 const setDisabled = value => { for (const input of form.elements) input.disabled = value; reset.disabled = value; };
@@ -12,6 +14,8 @@ function render() {
     if (input.type === 'checkbox') input.checked = value;
     else input.value = value;
   }
+  flowChatFontSizeValue.value = settings.flowChatFontSize + '%';
+  flowChatFontSize.setAttribute('aria-valuetext', flowChatFontSizeValue.value);
 }
 function save(next) {
   settings = normalizeYoutubeModSettings(next);
@@ -28,10 +32,16 @@ function save(next) {
 form.addEventListener('submit', event => event.preventDefault());
 form.addEventListener('change', event => {
   const input = event.target;
-  if (!Object.hasOwn(settings, input.name)) return;
+  if (input === flowChatFontSize || !Object.hasOwn(settings, input.name)) return;
   if (!input.checkValidity()) { render(); status.textContent = '入力範囲を確認してください'; return; }
   const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value;
   save({ ...settings, [input.name]: value });
+});
+flowChatFontSize.addEventListener('input', () => {
+  save({ ...settings, flowChatFontSize: flowChatFontSize.valueAsNumber });
+});
+document.getElementById('reset-flow-chat-font-size').addEventListener('click', () => {
+  save({ ...settings, flowChatFontSize: YOUTUBE_MOD_DEFAULTS.flowChatFontSize });
 });
 reset.addEventListener('click', () => save(YOUTUBE_MOD_DEFAULTS));
 setDisabled(true);

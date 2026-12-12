@@ -490,6 +490,15 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
   });
   await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.8');
 
+  const popup = await openSettings(extension);
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  await expect(slider).toBeEnabled();
+  await slider.press('End');
+  await expect(body).toHaveCSS('scale', '1.5');
+  await expect(paidBody).toHaveCSS('scale', '1.5');
+  expect(await layout()).toEqual(originalLayout);
+
+  await page.bringToFront();
   await page.keyboard.press('Escape');
   await expect(body).toHaveCSS('scale', 'none');
   await expect(paidBody).toHaveCSS('scale', 'none');
@@ -499,11 +508,95 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
 
   await toggle.click();
   await expectViewportPlayer(page);
-  await expect(body).toHaveCSS('scale', '0.8');
+  await expect(body).toHaveCSS('scale', '1.5');
   await page.getByRole('button', { name: '標準フルスクリーン' }).click();
   await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
   await expect(body).toHaveCSS('scale', 'none');
   await expect(paidBody).toHaveCSS('scale', 'none');
+});
+
+test('REQ-09 Flow Chat の文字サイズをその場で反映し、保存とタブ間同期を行う', async ({ extension }) => {
+  const popup = await openSettings(extension);
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  const value = popup.locator('#flow-chat-font-size-value');
+  await expect(slider).toBeEnabled();
+  await expect(slider).toHaveValue('80');
+  await expect(value).toHaveText('80%');
+
+  const openFlowChatPage = async () => {
+    const page = await extension.context.newPage();
+    await page.goto(watchUrl);
+    const toggle = windowToggle(page);
+    await toggle.click();
+    await expectViewportPlayer(page);
+    await page.locator('#movie_player .html5-video-container').evaluate(container => {
+      container.insertAdjacentHTML('beforeend',
+        '<div class="ylcf-flow-message"><span>投稿者</span><span>コメント</span></div>');
+    });
+    return page;
+  };
+  const flowBody = page => page.locator('.ylcf-flow-message > span:last-child');
+  const first = await openFlowChatPage();
+  const second = await openFlowChatPage();
+  const bodies = [flowBody(first), flowBody(second)];
+
+  // input の時点で反映し、スライダーを離したときの change を待たない。
+  await slider.evaluate(input => {
+    input.value = '105';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(value).toHaveText('105%');
+  for (const body of bodies) await expect(body).toHaveCSS('scale', '1.05');
+
+  await slider.press('Home');
+  await expect(value).toHaveText('30%');
+  await expect(bodies[0]).toHaveCSS('scale', '0.3');
+  await slider.press('ArrowRight');
+  await expect(value).toHaveText('35%');
+  await expect(bodies[0]).toHaveCSS('scale', '0.35');
+  await slider.press('End');
+  await expect(value).toHaveText('150%');
+  for (const body of bodies) await expect(body).toHaveCSS('scale', '1.5');
+  await expect(popup.locator('#status')).toHaveText('保存しました');
+
+  await popup.reload();
+  await expect(slider).toBeEnabled();
+  await expect(slider).toHaveValue('150');
+  await expect(value).toHaveText('150%');
+  const reopened = await openFlowChatPage();
+  await expect(flowBody(reopened)).toHaveCSS('scale', '1.5');
+
+  const thanksSetting = popup.getByRole('checkbox', { name: 'Thanks非表示' });
+  await thanksSetting.uncheck();
+  await popup.getByRole('button', { name: 'Flow Chat 文字サイズを初期値に戻す' }).click();
+  await expect(value).toHaveText('80%');
+  for (const body of [...bodies, flowBody(reopened)]) await expect(body).toHaveCSS('scale', '0.8');
+  await popup.reload();
+  await expect(slider).toBeEnabled();
+  await expect(slider).toHaveValue('80');
+  await expect(thanksSetting).not.toBeChecked();
+});
+
+test('REQ-09 旧設定でも初期値で起動し、Flow Chat がなくても全画面を開閉できる', async ({ extension }) => {
+  await extension.worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { hiddenThanks: false } }));
+  const popup = await openSettings(extension);
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  await expect(slider).toBeEnabled();
+  await expect(slider).toHaveValue('80');
+
+  const page = await extension.context.newPage();
+  await page.goto(watchUrl);
+  const toggle = windowToggle(page);
+  await toggle.click();
+  await expectViewportPlayer(page);
+  await expect(page.locator('.ylcf-flow-message')).toHaveCount(0);
+  await slider.press('End');
+  await expect(page.locator('html')).toHaveCSS('--ytmod-flow-chat-scale', '1.5');
+  await expectViewportPlayer(page);
+  await page.bringToFront();
+  await page.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(watchPlayer(page)).not.toHaveAttribute('popover');
 });
 
 test('Shift+F で開閉し、長押しと標準の F キーを区別する', async ({ extension }) => {
