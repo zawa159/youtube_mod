@@ -87,7 +87,9 @@ const resolveAutoSave = save => {
   const wrappers = layout
     ? [layout, layout.closest('yt-sheet-view-model'), layout.closest('tp-yt-iron-dropdown')]
     : [save.list.closest(SAVE_DIALOG_WRAPPER)];
+  const firstOpen = YOUTUBE_MOD.config.debug && !save.popup;
   save.popup = wrappers.find(YOUTUBE_MOD.visible) ?? save.list;
+  if (firstOpen) YOUTUBE_MOD.debug('[save-panel] open:success', 'elapsedMs=' + Math.round(performance.now() - save.started));
   return save.popup;
 };
 
@@ -99,6 +101,7 @@ const openSaveDialog = trigger => {
   };
   autoSave = save;
   document.addEventListener('mousemove', trackSavePointer, true);
+  YOUTUBE_MOD.debug('[save-panel] open:requested');
   trigger.click();
   if (autoSave === save) resolveAutoSave(save);
 };
@@ -121,7 +124,12 @@ const forgetDetachedMenus = () => {
 const resolveAutoPopup = () => {
   if (!autoMenu) return null;
   // YouTubeのポップアップはトリガーとは別のDOMに遅れて生成される場合がある。
-  if (!autoMenu.popup) autoMenu.popup = getVisibleMenu();
+  if (!autoMenu.popup) {
+    autoMenu.popup = getVisibleMenu();
+    if (autoMenu.popup && YOUTUBE_MOD.config.debug) {
+      YOUTUBE_MOD.debug('[action-menu] open:success', 'elapsedMs=' + Math.round(performance.now() - autoMenu.started));
+    }
+  }
   return YOUTUBE_MOD.visible(autoMenu.popup) ? autoMenu.popup : null;
 };
 const isOverAutoMenu = () => Boolean(autoMenu && (insideMenu(autoMenu.trigger, hoveredMenuElement) || insideMenu(resolveAutoPopup(), hoveredMenuElement)));
@@ -130,19 +138,26 @@ const triggerExpanded = trigger => trigger.matches('[aria-expanded="true"]') || 
 const openHoveredMenu = trigger => {
   if (!YOUTUBE_MOD.config.openDropdown || !isSafeMenuTrigger(trigger) || !YOUTUBE_MOD.visible(trigger) || getVisibleMenu() || getVisibleDialog() || triggerExpanded(trigger)) return;
   autoMenu = { trigger, popup: null, started: performance.now() };
+  YOUTUBE_MOD.debug('[action-menu] open:requested');
   trigger.click();
   resolveAutoPopup();
 };
 const dismissAutoMenu = () => {
   if (!autoMenu) return;
-  const { trigger } = autoMenu;
+  const { trigger, started } = autoMenu;
   const popup = resolveAutoPopup();
   forgetAutoMenu();
-  if (!popup || getVisibleMenu() !== popup) return;
+  if (!popup || getVisibleMenu() !== popup) {
+    if (!popup && YOUTUBE_MOD.config.debug && performance.now() - started >= MENU_OPEN_TIMEOUT) {
+      YOUTUBE_MOD.debug('[action-menu] open:failed', 'reason=menu-missing');
+    }
+    return;
+  }
   // YouTubeの外側クリックによる閉鎖を利用する。実際のリンク等はクリックしない。
   // トリガーに明示的な展開状態がある場合は、閉じる操作を優先する。
   if (isSafeMenuTrigger(trigger) && YOUTUBE_MOD.visible(trigger) && triggerExpanded(trigger)) trigger.click();
   if (YOUTUBE_MOD.visible(popup) && getVisibleMenu() === popup) dismissFromOutside(popup);
+  YOUTUBE_MOD.debug('[action-menu] close:requested');
 };
 const dismissFromOutside = (popup, target = document.body) => {
   target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1 }));
@@ -201,17 +216,22 @@ const checkAutoSave = () => {
     }
     // 背面オーバーレイがイベントを受けても、保存ボタンの座標に留まる間は閉じない。
     if (popup && (pointOver(save.trigger) || pointOver(popup))) return;
+    if (!popup && !save.popup && now - save.started >= MENU_OPEN_TIMEOUT) {
+      YOUTUBE_MOD.debug('[save-panel] open:failed', 'reason=list-missing');
+    }
     save.closingUntil = now + MENU_OPEN_TIMEOUT;
   }
   const underPointer = elementUnderMenuPointer();
   if (!popup && !getVisibleDialog() && !underPointer?.closest(SAVE_BACKDROP)) {
     forgetAutoSave();
+    if (save.dismissedPopup) YOUTUBE_MOD.debug('[save-panel] close:success');
     hoveredMenuElement = underPointer;
     // 展開しなかった保存ボタンを、ポインターが留まっているだけで再クリックしない。
     if (save.dismissedPopup || !insideMenu(save.trigger, underPointer)) openNextHoveredMenu();
     return;
   }
   if (now >= save.closingUntil) {
+    YOUTUBE_MOD.debug('[save-panel] close:failed', 'reason=timeout');
     forgetAutoSave();
     return;
   }
@@ -220,6 +240,7 @@ const checkAutoSave = () => {
     save.dismissedPopup = popup;
     save.dismissedList = save.list;
     dismissAutoSave(popup);
+    YOUTUBE_MOD.debug('[save-panel] close:requested');
   }
   if (autoSave === save) scheduleSaveCheck(PANEL_RETRY_DELAY);
 };
@@ -257,7 +278,10 @@ const updateHoveredMenu = node => {
   if (autoMenu) {
     resolveAutoPopup();
     if (autoMenu.popup && !YOUTUBE_MOD.visible(autoMenu.popup)) forgetAutoMenu();
-    else if (!autoMenu.popup && performance.now() - autoMenu.started >= MENU_OPEN_TIMEOUT) forgetAutoMenu();
+    else if (!autoMenu.popup && performance.now() - autoMenu.started >= MENU_OPEN_TIMEOUT) {
+      YOUTUBE_MOD.debug('[action-menu] open:failed', 'reason=menu-missing');
+      forgetAutoMenu();
+    }
   }
   if (autoMenu) {
     if (isOverAutoMenu()) cancelMenuClose();
