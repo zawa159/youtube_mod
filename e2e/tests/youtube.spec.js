@@ -464,6 +464,62 @@ test('BUG-17 リサイズ後の Shift+F 解除は現在の viewport で復元し
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(natural.scroll[1] + 200);
 });
 
+test('BUG-18 縦長のウィンドウ内全画面でページ位置と操作欄を維持し、連続ホイールで音量を調節できる', async ({ extension }) => {
+  const page = await prepareWindowResizeWatch(extension, false);
+  await page.setViewportSize({ width: 540, height: 860 });
+  const player = watchPlayer(page);
+  await player.evaluate(node => {
+    const controls = node.querySelector('.ytp-chrome-bottom');
+    const progress = document.createElement('div');
+    progress.className = 'ytp-progress-bar';
+    progress.style.cssText = 'position:absolute; inset:auto 0 100%; height:5px; background:white';
+    controls.prepend(progress);
+
+    const video = node.querySelector('video');
+    video.volume = 0.5;
+    node.addEventListener('wheel', event => {
+      video.volume += event.deltaY > 0 ? -0.05 : 0.05;
+    }, { passive: true });
+  });
+
+  await page.keyboard.press('Shift+F');
+  await expectViewportPlayer(page);
+  const bottom = player.locator('.ytp-chrome-bottom');
+  const controls = [bottom.locator('.ytp-progress-bar'), ...await bottom.locator('button').all()];
+  const geometry = () => Promise.all(controls.map(control => control.boundingBox()));
+  const initial = await geometry();
+  for (const { x, y, width, height } of initial) {
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual(540);
+    expect(y + height).toBeLessThanOrEqual(860);
+  }
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.scrollDuringFullscreen = '0';
+    window.addEventListener('scroll', () => {
+      document.documentElement.dataset.scrollDuringFullscreen = '1';
+    }, { once: true });
+  });
+  await page.mouse.move(270, 430);
+  for (const [delta, volume] of [[120, 0.35], [-120, 0.5]]) {
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, delta);
+    await expect.poll(() => player.locator('video').evaluate(video => video.volume)).toBeCloseTo(volume);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await page.evaluate(() => scrollY)).toBe(24);
+    await expect(page.locator('html')).toHaveAttribute('data-scroll-during-fullscreen', '0');
+    expect(await geometry()).toEqual(initial);
+  }
+  await expect(page.locator('html')).toHaveCSS('overflow-y', 'hidden');
+  expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(540);
+
+  await page.keyboard.press('Escape');
+  await expect(player).not.toHaveAttribute('popover');
+  expect(await page.evaluate(() => scrollY)).toBe(24);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(144);
+});
+
 test('通常モードで同じプレイヤーを最大化し、ボタンと Escape で復元する', async ({ extension }) => {
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
