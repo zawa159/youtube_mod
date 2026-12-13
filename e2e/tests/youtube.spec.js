@@ -433,7 +433,7 @@ test('標準フルスクリーンへ切り替え、終了後はウィンドウ�
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する', async ({ extension }) => {
+test('Flow Chat の本文とアイコンをウィンドウ内全画面中に拡縮する', async ({ extension }) => {
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
   const toggle = windowToggle(page);
@@ -443,13 +443,13 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
     const container = document.querySelector('#movie_player .html5-video-container');
     container.insertAdjacentHTML('beforeend', `
       <div class="ylcf-flow-message" id="flow-one-line" style="position:absolute;left:0;top:24px;width:200px;line-height:32px">
-        <span id="flow-author">投稿者</span><span>:</span><span data-flow-body style="display:inline-block">コメント 😀</span>
+        <img id="flow-avatar" alt="投稿者アイコン" width="20" height="16" style="margin-right:4px"><span id="flow-author">投稿者</span><span>:</span><span data-flow-body style="display:inline-block">コメント 😀</span>
       </div>
       <div class="ylcf-flow-message" id="flow-super-chat">
-        <img alt="投稿者アイコン"><div><span>投稿者と金額</span><span data-flow-body>スーパーチャット</span></div>
+        <img id="flow-paid-avatar" alt="投稿者アイコン"><div><span>投稿者と金額</span><span data-flow-body>スーパーチャット</span></div>
       </div>
       <div class="ylcf-flow-message" id="flow-sticker">
-        <div><span>投稿者</span><span id="flow-sticker-amount">金額</span></div><img alt="ステッカー">
+        <img id="flow-sticker-avatar" alt="投稿者アイコン"><div><span>投稿者</span><span id="flow-sticker-amount">金額</span></div><img id="flow-sticker-image" alt="ステッカー">
       </div>
       <span id="fixture-other-overlay">ほかの表示</span>
     `);
@@ -459,6 +459,11 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
   });
 
   const body = page.locator('#flow-one-line [data-flow-body]');
+  const avatar = page.locator('#flow-avatar');
+  const avatarBounds = () => avatar.evaluate(node => {
+    const { right, width, height } = node.getBoundingClientRect();
+    return { width, height, gap: node.nextElementSibling.getBoundingClientRect().left - right };
+  });
   const paidBody = page.locator('#flow-super-chat [data-flow-body]');
   const layout = () => page.locator('#flow-one-line').evaluate(message => {
     const style = getComputedStyle(message);
@@ -470,41 +475,53 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
   });
 
   await expect(body).toHaveCSS('scale', 'none');
+  await expect(avatar).toHaveCSS('scale', 'none');
   await expect(paidBody).toHaveCSS('scale', 'none');
   const originalLayout = await layout();
+  const originalAvatar = await avatarBounds();
   const originalTextWidth = await body.evaluate(node => node.getBoundingClientRect().width);
   await toggle.click();
   await expectViewportPlayer(page);
-  await expect(body).toHaveCSS('scale', '0.8');
-  await expect(paidBody).toHaveCSS('scale', '0.8');
-  for (const selector of ['#flow-author', '#flow-sticker-amount', '#fixture-other-overlay']) {
+  await expect(body).toHaveCSS('scale', '0.65');
+  await expect(paidBody).toHaveCSS('scale', '0.65');
+  for (const selector of ['#flow-avatar', '#flow-paid-avatar', '#flow-sticker-avatar']) {
+    await expect(page.locator(selector)).toHaveCSS('scale', '0.65');
+  }
+  for (const selector of ['#flow-author', '#flow-sticker-amount', '#flow-sticker-image', '#fixture-other-overlay']) {
     await expect(page.locator(selector)).toHaveCSS('scale', 'none');
   }
   expect(await layout()).toEqual(originalLayout);
-  expect(await body.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(originalTextWidth * 0.8, 2);
+  expect(await body.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(originalTextWidth * 0.65, 2);
   await page.locator('#flow-one-line').evaluate(message => {
     const newMessage = message.cloneNode(true);
     newMessage.id = 'flow-new';
     newMessage.firstElementChild.removeAttribute('id');
     message.after(newMessage);
   });
-  await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.8');
+  await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.65');
 
   const popup = await openSettings(extension);
-  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
   await expect(slider).toBeEnabled();
   await slider.press('End');
   await expect(body).toHaveCSS('scale', '1.5');
   await expect(paidBody).toHaveCSS('scale', '1.5');
+  await expect(avatar).toHaveCSS('scale', '1.5');
+  const enlarged = await avatarBounds();
+  expect(enlarged.width).toBeCloseTo(originalAvatar.width * 1.5);
+  expect(enlarged.height).toBeCloseTo(originalAvatar.height * 1.5);
+  expect(enlarged.gap).toBeCloseTo(originalAvatar.gap);
   expect(await layout()).toEqual(originalLayout);
 
   await page.bringToFront();
   await page.keyboard.press('Escape');
   await expect(body).toHaveCSS('scale', 'none');
+  await expect(avatar).toHaveCSS('scale', 'none');
   await expect(paidBody).toHaveCSS('scale', 'none');
   await page.getByRole('button', { name: 'シアター切替' }).click();
   await expect(page.locator('ytd-watch-flexy')).toHaveAttribute('theater', '');
   await expect(body).toHaveCSS('scale', 'none');
+  await expect(avatar).toHaveCSS('scale', 'none');
 
   await toggle.click();
   await expectViewportPlayer(page);
@@ -512,16 +529,17 @@ test('Flow Chat の本文だけをウィンドウ内全画面中に縮小する'
   await page.getByRole('button', { name: '標準フルスクリーン' }).click();
   await expect(page.locator('#movie_player:fullscreen')).toHaveCount(1);
   await expect(body).toHaveCSS('scale', 'none');
+  await expect(avatar).toHaveCSS('scale', 'none');
   await expect(paidBody).toHaveCSS('scale', 'none');
 });
 
 test('REQ-09 Flow Chat の文字サイズをその場で反映し、保存とタブ間同期を行う', async ({ extension }) => {
   const popup = await openSettings(extension);
-  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
   const value = popup.locator('#flow-chat-font-size-value');
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('80');
-  await expect(value).toHaveText('80%');
+  await expect(slider).toHaveValue('65');
+  await expect(value).toHaveText('65%');
 
   const openFlowChatPage = async () => {
     const page = await extension.context.newPage();
@@ -568,21 +586,21 @@ test('REQ-09 Flow Chat の文字サイズをその場で反映し、保存とタ
 
   const thanksSetting = popup.getByRole('checkbox', { name: 'Thanks非表示' });
   await thanksSetting.uncheck();
-  await popup.getByRole('button', { name: 'Flow Chat 文字サイズを初期値に戻す' }).click();
-  await expect(value).toHaveText('80%');
-  for (const body of [...bodies, flowBody(reopened)]) await expect(body).toHaveCSS('scale', '0.8');
+  await popup.getByRole('button', { name: 'Flow Chat 文字・アイコンサイズを初期値に戻す' }).click();
+  await expect(value).toHaveText('65%');
+  for (const body of [...bodies, flowBody(reopened)]) await expect(body).toHaveCSS('scale', '0.65');
   await popup.reload();
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('80');
+  await expect(slider).toHaveValue('65');
   await expect(thanksSetting).not.toBeChecked();
 });
 
 test('REQ-09 旧設定でも初期値で起動し、Flow Chat がなくても全画面を開閉できる', async ({ extension }) => {
   await extension.worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { hiddenThanks: false } }));
   const popup = await openSettings(extension);
-  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字サイズ' });
+  const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('80');
+  await expect(slider).toHaveValue('65');
 
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
@@ -597,6 +615,12 @@ test('REQ-09 旧設定でも初期値で起動し、Flow Chat がなくても全
   await page.keyboard.press('Escape');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(watchPlayer(page)).not.toHaveAttribute('popover');
+
+  // 以前の版で保存された 80% は、そのまま復元する。
+  await extension.worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { flowChatFontSize: 80 } }));
+  await popup.reload();
+  await expect(slider).toBeEnabled();
+  await expect(slider).toHaveValue('80');
 });
 
 test('Shift+F で開閉し、長押しと標準の F キーを区別する', async ({ extension }) => {

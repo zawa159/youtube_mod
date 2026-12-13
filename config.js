@@ -13,7 +13,7 @@ const YOUTUBE_MOD_DEFAULTS = Object.freeze({
   openSaveDialog: true,         // 動画ページの保存先選択をマウスオーバーで開く
   watchLaterRemoveButton: false, // 後で見るの削除メニューを開く補助ボタン（試験機能）
   windowFullscreen: true,       // 動画プレイヤーにウィンドウ内最大化ボタンを追加
-  flowChatFontSize: 80,          // ウィンドウ内フルスクリーン時の Flow Chat 本文の倍率（%）
+  flowChatFontSize: 65,          // ウィンドウ内フルスクリーン時の Flow Chat 本文とユーザーアイコンの倍率（%）
   debug: false                  // 開発用ログ
 });
 
