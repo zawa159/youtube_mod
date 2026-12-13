@@ -7,5 +7,9 @@ main { padding:0 16px 14px; }
 .setting { display:flex; gap:10px; align-items:center; justify-content:space-between; padding:9px 0; border-bottom:1px solid color-mix(in srgb,CanvasText 12%,transparent); }
 input[type=checkbox] { width:18px; height:18px; accent-color:#c33; margin:0; }
 input[type=number] { width:82px; } select, input[type=number],button { font:inherit; padding:4px 6px; }
+.slider-setting { display:grid; gap:4px; }
+.slider-controls { display:grid; grid-template-columns:minmax(0,1fr) 5ch auto; gap:8px; align-items:center; }
+input[type=range] { width:100%; margin:0; accent-color:#c33; }
+.slider-controls output { text-align:right; font-variant-numeric:tabular-nums; }
 .footer { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 #status { font-size:12px; } button { cursor:pointer; }
