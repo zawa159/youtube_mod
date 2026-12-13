@@ -482,23 +482,23 @@ test('Flow Chat の本文とアイコンをウィンドウ内全画面中に拡�
   const originalTextWidth = await body.evaluate(node => node.getBoundingClientRect().width);
   await toggle.click();
   await expectViewportPlayer(page);
-  await expect(body).toHaveCSS('scale', '0.65');
-  await expect(paidBody).toHaveCSS('scale', '0.65');
+  await expect(body).toHaveCSS('scale', '0.7');
+  await expect(paidBody).toHaveCSS('scale', '0.7');
   for (const selector of ['#flow-avatar', '#flow-paid-avatar', '#flow-sticker-avatar']) {
-    await expect(page.locator(selector)).toHaveCSS('scale', '0.65');
+    await expect(page.locator(selector)).toHaveCSS('scale', '0.7');
   }
   for (const selector of ['#flow-author', '#flow-sticker-amount', '#flow-sticker-image', '#fixture-other-overlay']) {
     await expect(page.locator(selector)).toHaveCSS('scale', 'none');
   }
   expect(await layout()).toEqual(originalLayout);
-  expect(await body.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(originalTextWidth * 0.65, 2);
+  expect(await body.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(originalTextWidth * 0.7, 2);
   await page.locator('#flow-one-line').evaluate(message => {
     const newMessage = message.cloneNode(true);
     newMessage.id = 'flow-new';
     newMessage.firstElementChild.removeAttribute('id');
     message.after(newMessage);
   });
-  await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.65');
+  await expect(page.locator('#flow-new [data-flow-body]')).toHaveCSS('scale', '0.7');
 
   const popup = await openSettings(extension);
   const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
@@ -538,8 +538,8 @@ test('REQ-09 Flow Chat の文字サイズをその場で反映し、保存とタ
   const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
   const value = popup.locator('#flow-chat-font-size-value');
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('65');
-  await expect(value).toHaveText('65%');
+  await expect(slider).toHaveValue('70');
+  await expect(value).toHaveText('70%');
 
   const openFlowChatPage = async () => {
     const page = await extension.context.newPage();
@@ -587,11 +587,11 @@ test('REQ-09 Flow Chat の文字サイズをその場で反映し、保存とタ
   const thanksSetting = popup.getByRole('checkbox', { name: 'Thanks非表示' });
   await thanksSetting.uncheck();
   await popup.getByRole('button', { name: 'Flow Chat 文字・アイコンサイズを初期値に戻す' }).click();
-  await expect(value).toHaveText('65%');
-  for (const body of [...bodies, flowBody(reopened)]) await expect(body).toHaveCSS('scale', '0.65');
+  await expect(value).toHaveText('70%');
+  for (const body of [...bodies, flowBody(reopened)]) await expect(body).toHaveCSS('scale', '0.7');
   await popup.reload();
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('65');
+  await expect(slider).toHaveValue('70');
   await expect(thanksSetting).not.toBeChecked();
 });
 
@@ -600,7 +600,7 @@ test('REQ-09 旧設定でも初期値で起動し、Flow Chat がなくても全
   const popup = await openSettings(extension);
   const slider = popup.getByRole('slider', { name: 'Flow Chat 文字・アイコンサイズ' });
   await expect(slider).toBeEnabled();
-  await expect(slider).toHaveValue('65');
+  await expect(slider).toHaveValue('70');
 
   const page = await extension.context.newPage();
   await page.goto(watchUrl);
