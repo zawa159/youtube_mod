@@ -12,6 +12,15 @@ YouTube の操作メニュー、保存先選択、チャット、動画プレイ
 
 元のフォルダを残しておけば、旧版に戻せます。ソース変更後は拡張機能とYouTubeタブの両方を再読み込みしてください。
 
+## デバッグログの取得
+
+1. ツールバーの Youtube_mod ポップアップで「デバッグログ」をオンにします。
+2. YouTube の動画タブで `Ctrl+Shift+J` を押し、DevTools の Console を開きます。レベルの一覧で「Verbose（詳細）」を有効にし、Warnings と Errors も表示します。再読み込みやページ遷移をまたぐ場合は Console の設定で「Preserve log（ログを保持）」をオンにします。[Chrome DevTools の Console 設定](https://developer.chrome.com/docs/devtools/console/reference/#settings)
+3. Console の Filter に `[youtube_mod]` を入力し、Console をクリアしてから動画タブを再読み込みします。症状を一度再現します。初期化は `[init]`、動画や表示領域の切り替わりは `[navigation]`、チャットのスクロールや配置の詳細は `BUG-11` で探せます。
+4. Console の右クリックメニューで「Copy console」または「Save as…」を選びます。共有前に症状の前後の `[youtube_mod]` 行だけを抜き出し、URL、アカウント名、認証情報などが混ざっていれば除いてください。拡張機能と Chrome の版、再現手順、発生した操作を添えて共有します。取得後は「デバッグログ」をオフに戻します。[Console ログのコピーと保存](https://developer.chrome.com/docs/devtools/console/reference/)
+
+`waiting` は描画や DOM の待機です。`requested` はクリックなどの要求を出した時点を表し、画面上の操作が確認できた場合は `success` や `confirmed` が続きます。`elapsedMs` はホバーからパネルを検出するまでの時間です。詳細ログは「デバッグログ」がオンのときに表示されます。従来の警告は設定に関係なく表示されます。
+
 ## 構成
 
 ```

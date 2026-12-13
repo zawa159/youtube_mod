@@ -14,8 +14,12 @@ const add_playList_remove_button = () => {
       const trigger = YOUTUBE_MOD.firstVisible(item, 'ytd-menu-renderer .dropdown-trigger, ytd-menu-renderer button, ytd-menu-renderer [role="button"]');
       if (!trigger) { YOUTUBE_MOD.warn('削除メニューが見つかりません。'); return; }
       // 既にホバーで開いている場合は閉じない。
-      if (YOUTUBE_MOD.firstVisible(document, 'ytd-menu-popup-renderer')) return;
+      if (YOUTUBE_MOD.firstVisible(document, 'ytd-menu-popup-renderer')) {
+        YOUTUBE_MOD.debug('[watch-later] menu:skip', 'reason=already-open');
+        return;
+      }
       trigger.click();
+      YOUTUBE_MOD.debug('[watch-later] menu:requested');
     });
     item.append(button);
   }

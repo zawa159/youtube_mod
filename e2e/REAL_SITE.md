@@ -23,6 +23,8 @@ Windows の通常の Google Chrome を使い、ログインを伴う再現を専
 
 ## DOM、JavaScript、記録
 
+Youtube_mod の Console ログを取得・共有する手順は [デバッグログの取得](../README.md#デバッグログの取得) を参照してください。
+
 - 動画タブで `F12` を押し、Elements で対象の要素と親子関係を確認します。Console では確認対象を絞った JavaScript を実行できます。たとえば `Boolean(document.querySelector('#movie_player'))` はプレイヤーの有無だけを返します。
 - 拡張のコンテンツスクリプトの状態を調べる場合は、Console の実行コンテキストから `Youtube_mod` を選びます。診断結果は症状に必要なタグ、位置、表示状態などに絞ります。[拡張機能のデバッグ](https://developer.chrome.com/docs/extensions/get-started/tutorial/debug)
 - 画像は DevTools のコマンドメニュー（`Ctrl+Shift+P`）から `Capture screenshot` を選びます。動画は Windows の Snipping Tool（`Win+Shift+R`）で必要な領域を録画できます。記録が許されたテスト用コンテンツで、対象操作に必要な範囲だけを撮影します。ログイン画面、アカウント名、通知、個人情報が映る領域を含めず、ローカルの `e2e/.real-site/artifacts/` に保存します。[Chrome DevTools のコマンドメニュー](https://developer.chrome.com/docs/devtools/command-menu)・[Windows の画面録画手順](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots)

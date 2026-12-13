@@ -52,7 +52,6 @@ const clickChatTeaser = (root, teaser) => {
   const controller = new AbortController();
   const { signal } = controller;
   let timer;
-  let correctionLogged = false;
   const stop = () => {
     controller.abort();
     clearTimeout(timer);
@@ -67,11 +66,7 @@ const clickChatTeaser = (root, teaser) => {
       return;
     }
     if (window.scrollX !== x || window.scrollY !== y) {
-      chatDiagnostic('scroll:correct', { toX: x, toY: y });
-      if (!correctionLogged) {
-        YOUTUBE_MOD.debug('チャット自動展開: スクロール補正', { from: window.scrollY, to: y });
-        correctionLogged = true;
-      }
+      if (YOUTUBE_MOD.config.debug) chatDiagnostic('scroll:correct', { toX: x, toY: y });
       // smooth が指定されたページでも即座に戻し、スクロールアニメーションを発生させない。
       window.scrollTo({ left: x, top: y, behavior: 'instant' });
     }
@@ -112,11 +107,14 @@ const open_chat_replays = ({ root, state, retryChat }) => {
       state.chatTeaserLayout = true;
       state.pendingChatTeaserLayout = YOUTUBE_MOD.config.moveChat;
       clickChatTeaser(root, teaser);
-      YOUTUBE_MOD.debug('チャットカード展開要求');
+      YOUTUBE_MOD.debug('[chat] replay:requested', 'control=teaser');
       return;
     }
     // iframe が先に生成されても、それだけで展開完了にはしない。
-    if (chatVisible && state.chatAttempt && !chat.hasAttribute('collapsed') && YOUTUBE_MOD.firstVisible(chat, 'iframe')) state.chatOpened = true;
+    if (chatVisible && state.chatAttempt && !chat.hasAttribute('collapsed') && YOUTUBE_MOD.firstVisible(chat, 'iframe')) {
+      state.chatOpened = true;
+      YOUTUBE_MOD.debug('[chat] replay:confirmed');
+    }
     return;
   }
   const now = performance.now();
@@ -125,7 +123,7 @@ const open_chat_replays = ({ root, state, retryChat }) => {
   if (previous && (previous.count >= 3 || now - previous.time < 1600)) return;
   state.chatAttempt = { count: (previous?.count ?? 0) + 1, time: now };
   toggle.click();
-  YOUTUBE_MOD.debug('チャット展開要求', state.chatAttempt.count);
+  if (YOUTUBE_MOD.config.debug) YOUTUBE_MOD.debug('[chat] replay:requested', 'control=panel', 'attempt=' + state.chatAttempt.count);
   retryChat?.();
 };
 const isTheaterMode = root => root.hasAttribute('theater') || root.hasAttribute('full-bleed-player');
@@ -136,9 +134,10 @@ const syncFullscreenChat = root => {
   const hidden = Boolean(root && YOUTUBE_MOD.config.hideFullscreenChat && isFullscreenMode(root));
   if (hidden === fullscreenChatHidden) return;
   fullscreenChatHidden = hidden;
+  YOUTUBE_MOD.debug(hidden ? '[chat] fullscreen:hidden' : '[chat] fullscreen:restored');
   refreshPlayerSize('fullscreen');
 };
-const chatDiagnostic = (label, extra = {}) => {
+const chatDiagnostic = (label, extra) => {
   if (!YOUTUBE_MOD.config.debug) return;
   YOUTUBE_MOD.debug('BUG-11', JSON.stringify({ t: Math.round(performance.now()), phase: label, x: window.scrollX, y: window.scrollY, ...extra }));
 };
@@ -180,9 +179,9 @@ const refreshPlayerSize = (reason = 'chat-layout') => {
     resizeTimers.set(delay, setTimeout(() => {
       resizeTimers.delete(delay);
       const currentReason = resizeReason;
-      chatDiagnostic('resize:before', { delay, reason: currentReason });
+      if (YOUTUBE_MOD.config.debug) chatDiagnostic('resize:before', { delay, reason: currentReason });
       window.dispatchEvent(new Event('resize'));
-      chatDiagnostic('resize:after', { delay, reason: currentReason });
+      if (YOUTUBE_MOD.config.debug) chatDiagnostic('resize:after', { delay, reason: currentReason });
       if (!resizeTimers.size) resizeReason = null;
     }, delay));
   }
@@ -200,15 +199,22 @@ const restore_Chat = () => {
   const { root, container, origin, next, destination } = chatMove;
   chatMove = null;
   clearChatClasses(root, root.isConnected);
-  if (!root.isConnected || !container.isConnected || container.parentNode !== destination) return;
+  if (!root.isConnected || !container.isConnected || container.parentNode !== destination) {
+    YOUTUBE_MOD.debug('[chat] restore:skip', 'reason=layout-changed');
+    return;
+  }
   const theater = isTheaterMode(root) || isFullscreenMode(root);
   const panel = root.querySelector('#panels-full-bleed-container');
   let parent = origin;
   if (theater && panel && !panel.contains(origin)) parent = panel;
   if (!theater && !destination.contains(origin) && origin !== destination) parent = destination;
-  if (!parent?.isConnected || container.contains(parent)) return;
+  if (!parent?.isConnected || container.contains(parent)) {
+    YOUTUBE_MOD.debug('[chat] restore:skip', 'reason=parent-unavailable');
+    return;
+  }
   const before = parent === origin ? (next?.parentNode === parent ? next : null) : parent === destination ? parent.firstChild : null;
   moveChatNode(parent, container, before);
+  YOUTUBE_MOD.debug('[chat] restore:success');
   refreshPlayerSize();
 };
 // 初期シアターではネイティブのチャット配置のまま、関連要素のサイズが落ち着くのを待つ。
@@ -245,6 +251,11 @@ const initialChatLayoutReady = (root, container, destination, schedule) => {
   chatDiagnostic('layout:native-size-ready');
   return true;
 };
+const reportChatMoveWait = (state, reason) => {
+  if (state.chatMoveWait === reason) return;
+  state.chatMoveWait = reason;
+  YOUTUBE_MOD.debug('[chat] move:waiting', 'reason=' + reason);
+};
 const move_Chat = ({ root, state, schedule }) => {
   // BUG-11: 新形式の通常モードはDOM移動のみでスクロールを防ぐ。
   // シアターでは従来の拡幅とチャット配置を維持する。
@@ -263,15 +274,20 @@ const move_Chat = ({ root, state, schedule }) => {
   if (chatMove && (chatMove.root !== root || chatMove.container !== container || chatMove.destination !== destination || fullscreen)) restore_Chat();
   if (!chat || !container || !destination || fullscreen || container.contains(destination) || !YOUTUBE_MOD.visible(destination)) {
     cancelInitialChatLayout();
-    clearChatClasses(root); return;
+    clearChatClasses(root);
+    if (YOUTUBE_MOD.config.debug) reportChatMoveWait(state, fullscreen ? 'fullscreen' : !chat ? 'chat-missing' : 'destination-unavailable');
+    return;
   }
   // YouTubeが切替時にチャットをパネルへ戻した場合にも再配置する。
   const panel = root.querySelector('#panels-full-bleed-container');
   if (panel?.contains(container)) panel.classList.remove('ytmod-empty-chat-panel');
   if (!YOUTUBE_MOD.visible(chat)) {
     cancelInitialChatLayout();
-    clearChatClasses(root); return;
+    clearChatClasses(root);
+    if (YOUTUBE_MOD.config.debug) reportChatMoveWait(state, 'chat-hidden');
+    return;
   }
+  if (YOUTUBE_MOD.config.debug) state.chatMoveWait = null;
   if (state.initialTheater && state.chatTeaserLayout) {
     if (!initialChatLayoutReady(root, container, destination, schedule)) return;
     state.initialTheater = false;
@@ -285,9 +301,9 @@ const move_Chat = ({ root, state, schedule }) => {
     chatMove = { root, container, origin: container.parentNode, next: container.nextSibling, destination };
   }
   if (wasMoved) {
-    chatDiagnostic('move:before', { from: container.parentElement?.id, to: destination.id, theater });
+    if (YOUTUBE_MOD.config.debug) chatDiagnostic('move:before', { from: container.parentElement?.id, to: destination.id, theater });
     moveChatNode(destination, container, destination.firstChild);
-    chatDiagnostic('move:after', { parent: container.parentElement?.id, theater });
+    if (YOUTUBE_MOD.config.debug) chatDiagnostic('move:after', { parent: container.parentElement?.id, theater });
   }
   if (nativeLayout) {
     if (wasMoved) chatDiagnostic('layout:native-teaser');
@@ -308,7 +324,7 @@ const move_Chat = ({ root, state, schedule }) => {
   const wide = theater && (!panel || emptyPanel);
   root.classList.toggle('ytmod-theater-wide', wide);
   if (wasMoved || oldWide !== wide) {
-    chatDiagnostic('css:applied', { theater, wide });
+    if (YOUTUBE_MOD.config.debug) chatDiagnostic('css:applied', { theater, wide });
     refreshPlayerSize();
   }
 };

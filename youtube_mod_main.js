@@ -21,6 +21,7 @@
   let fullscreenNeedsSync = true;
   let chatRetryTimer = null;
   let lastRun = 0;
+  let watchRootWaitStarted = null;
   const MIN_INTERVAL = 150;
   function newState() {
     return {
@@ -44,6 +45,7 @@
     stopChatTeaserScrollGuard?.();
     restore_Chat();
     if (previousRoot) {
+      debug('[navigation] watch-root:released');
       previousRoot.classList.remove('ytmod-menu-newline', 'ytmod-hide-thanks', 'ytmod-hide-clip');
       clearChatClasses(previousRoot, previousRoot.isConnected);
     }
@@ -69,7 +71,9 @@
     const href = location.href;
     if (previousUrl === href) return false;
     const id = videoId(href);
-    if (id !== previousVideo) {
+    const videoChanged = id !== previousVideo;
+    watchRootWaitStarted = null;
+    if (videoChanged) {
       clearRoot();
       state = newState();
       previousVideo = id;
@@ -77,7 +81,10 @@
     previousUrl = href;
     navigating = false;
     document.documentElement.classList.toggle('ytmod-watch-later', config.watchLaterRemoveButton && YOUTUBE_MOD.isWatchLater());
-    debug('画面遷移', href);
+    if (config.debug) {
+      const page = id ? (location.pathname === '/watch' ? 'watch' : 'live') : YOUTUBE_MOD.isWatchLater() ? 'watch-later' : 'other';
+      debug('[navigation] changed', 'page=' + page, 'videoChanged=' + videoChanged);
+    }
     return true;
   }
   function executeFunctions() {
@@ -88,11 +95,20 @@
     if (previousVideo) {
       const root = watchRoot(previousVideo);
       if (!root) {
+        if (config.debug && watchRootWaitStarted === null) {
+          watchRootWaitStarted = lastRun;
+          debug('[navigation] watch-root:waiting');
+        }
         windowFullscreen.clear();
         fullscreenNeedsSync = true;
         return; // DOM生成または再表示待ち
       }
       if (previousRoot && root !== previousRoot) resetReplacedRoot();
+      if (config.debug && (!previousRoot || watchRootWaitStarted !== null)) {
+        const waitedMs = watchRootWaitStarted === null ? 0 : Math.round(lastRun - watchRootWaitStarted);
+        debug('[navigation] watch-root:ready', 'waitedMs=' + waitedMs);
+        watchRootWaitStarted = null;
+      }
       previousRoot = root;
       if (!isTheaterMode(root)) state.initialTheater = false;
       else state.initialTheater ??= true;
@@ -145,6 +161,7 @@
   }
   function setupEventListeners() {
     document.addEventListener('yt-navigate-start', () => {
+      if (!navigating) debug('[navigation] start');
       navigating = true;
       cancelPageRetries();
       cancelChatRetry();
@@ -172,6 +189,7 @@
         if ((chat && isManualChatToggle(chat, event.target)) || teaserToggle) {
           state.chatOpened = true;
           state.pendingChatTeaserLayout = false;
+          debug('[chat] replay:manual-toggle');
         }
       }
     }, true);
@@ -261,15 +279,23 @@
   function initialize() {
     if (initialized) return;
     initialized = true;
+    const started = config.debug ? performance.now() : null;
+    if (started !== null) debug('[init] start', 'version=' + chrome.runtime.getManifest().version);
     document.documentElement.classList.toggle('ytmod-hide-fullscreen-chat', config.hideFullscreenChat);
     runFunctions(functionInitializeArray, {});
     setupEventListeners();
     setupMutationObserver();
     initializePage();
+    if (started !== null) debug('[init] ready', 'setupMs=' + Math.round(performance.now() - started));
   }
-  function applySettings(saved) {
+  function applySettings(saved, source) {
     const old = { ...config };
     Object.assign(config, normalizeYoutubeModSettings(saved));
+    if (old.debug !== config.debug) watchRootWaitStarted = null;
+    if (config.debug) {
+      const keys = Object.keys(config).filter(key => source !== 'change' || old[key] !== config[key]);
+      if (keys.length) debug('[settings] ' + source, keys.map(key => key + '=' + config[key]).join(' '));
+    }
     if (old.flowChatFontSize !== config.flowChatFontSize) {
       document.documentElement.style.setProperty('--ytmod-flow-chat-scale', config.flowChatFontSize / 100);
       // 文字サイズだけを変えるときは CSS の更新で完了する。
@@ -301,9 +327,9 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[YOUTUBE_MOD_SETTINGS_KEY]) return;
     settingsChanged = true;
-    applySettings(changes[YOUTUBE_MOD_SETTINGS_KEY].newValue);
+    applySettings(changes[YOUTUBE_MOD_SETTINGS_KEY].newValue, 'change');
   });
   chrome.storage.local.get(YOUTUBE_MOD_SETTINGS_KEY).then(result => {
-    if (!settingsChanged) applySettings(result[YOUTUBE_MOD_SETTINGS_KEY]);
+    if (!settingsChanged) applySettings(result[YOUTUBE_MOD_SETTINGS_KEY], result[YOUTUBE_MOD_SETTINGS_KEY] ? 'loaded' : 'defaults');
   }).catch(error => warn('設定読み込み失敗:', error)).finally(initialize);
 })();

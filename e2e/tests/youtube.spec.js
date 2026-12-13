@@ -61,6 +61,105 @@ test('実際の設定画面がストレージへ保存し、動画ページに�
   await expect(setting).not.toBeChecked();
 });
 
+test('REQ-04 デバッグログは設定変更を反映し、DOM 待機と遷移を必要な回数だけ記録する', async ({ extension: { context, worker } }) => {
+  const page = await context.newPage();
+  const detailed = [];
+  page.on('console', message => {
+    if (message.type() === 'debug' && message.text().startsWith('[youtube_mod]')) detailed.push(message.text());
+  });
+  const fixture = await readFile(path.join(__dirname, 'fixtures', 'watch.html'), 'utf8');
+  await page.route(watchUrl, route => route.fulfill({
+    body: fixture.replace('video-id="abcdefghijk"', 'video-id="wrong-video"'),
+    contentType: 'text/html; charset=utf-8',
+  }));
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { debug: true } }));
+  await page.goto(watchUrl);
+  const count = event => detailed.filter(line => line.includes(event)).length;
+  const root = page.locator('ytd-watch-flexy');
+  await expect.poll(() => count('[navigation] watch-root:waiting')).toBe(1);
+  expect(count('[settings] loaded')).toBe(1);
+  expect(count('[init] start')).toBe(1);
+  expect(count('[init] ready')).toBe(1);
+  await expect(root.locator('.ytmod-window-fullscreen-button')).toHaveCount(0);
+
+  // 再試行を挟んでも、同じ DOM 待機は一度だけ報告する。
+  await page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new Event('yt-page-data-updated'));
+      await new Promise(resolve => setTimeout(resolve, 175));
+    }
+  });
+  expect(count('[navigation] watch-root:waiting')).toBe(1);
+  await root.evaluate(element => element.setAttribute('video-id', 'abcdefghijk'));
+  const button = page.locator('.ytmod-window-fullscreen-button');
+  await expect(button).toBeVisible();
+  await expect.poll(() => count('[navigation] watch-root:ready')).toBe(1);
+  expect(detailed.find(line => line.includes('watch-root:ready'))).toMatch(/waitedMs=[1-9][0-9]*/);
+  await expect.poll(() => count('[chat] replay:requested')).toBe(1);
+  expect(count('BUG-11')).toBeGreaterThan(0);
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => count('[window-fullscreen] enter')).toBe(1);
+  await expect.poll(() => count('[window-fullscreen] exit')).toBe(1);
+
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { debug: true, flowChatFontSize: 75 } }));
+  await expect.poll(() => count('[settings] change flowChatFontSize=75')).toBe(1);
+  await page.evaluate(() => {
+    history.pushState({}, '', '?v=abcdefghijk&token=private-test-value');
+    document.dispatchEvent(new Event('yt-navigate-finish'));
+  });
+  await expect.poll(() => count('[navigation] changed')).toBe(2);
+  expect(detailed.join('\n')).not.toMatch(/private-test-value|abcdefghijk/);
+
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { debug: false, hiddenThanks: false } }));
+  await expect(page.getByRole('button', { name: 'Thanks' })).toBeVisible();
+  await expect(page.locator('#movie_player')).not.toHaveClass(/ytmod-window-fullscreen/);
+  const previousCount = detailed.length;
+  await button.click();
+  await expect(page.locator('#movie_player')).toHaveClass(/ytmod-window-fullscreen/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#movie_player')).not.toHaveClass(/ytmod-window-fullscreen/);
+  expect(detailed).toHaveLength(previousCount);
+
+  const session = await context.newCDPSession(page);
+  const worlds = [];
+  session.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context));
+  await session.send('Runtime.enable');
+  const world = worlds.find(entry => entry.name === 'Youtube_mod');
+  expect(world).toBeDefined();
+  const { exceptionDetails } = await session.send('Runtime.evaluate', {
+    contextId: world.id,
+    expression: "document.querySelector('#movie_player').showPopover = () => { throw new Error('popover fixture failure'); }",
+  });
+  expect(exceptionDetails).toBeUndefined();
+  const warning = page.waitForEvent('console', message =>
+    message.type() === 'warning' && message.text().includes('popover fixture failure'));
+  await button.click();
+  await warning;
+  await expect(page.locator('#movie_player')).not.toHaveClass(/ytmod-window-fullscreen/);
+  await session.detach();
+  // 新しいドキュメントの初期化でも OFF を確認する。
+  await page.goto(watchUrl);
+  await root.evaluate(element => element.setAttribute('video-id', 'abcdefghijk'));
+  await expect(button).toBeVisible();
+  expect(detailed).toHaveLength(previousCount);
+});
+
+test('REQ-04 DOM 取得失敗の既存 WARN はデバッグ OFF でも出力する', async ({ extension: { context, worker } }) => {
+  const page = await context.newPage();
+  const playlistUrl = 'https://www.youtube.com/playlist?list=WL';
+  await page.route(playlistUrl, route => route.fulfill({
+    body: '<!doctype html><ytd-playlist-video-renderer></ytd-playlist-video-renderer>',
+    contentType: 'text/html; charset=utf-8',
+  }));
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { watchLaterRemoveButton: true } }));
+  await page.goto(playlistUrl);
+  const warning = page.waitForEvent('console', message =>
+    message.type() === 'warning' && message.text().includes('[youtube_mod] 削除メニューが見つかりません。'));
+  await page.locator('.ytmod-remove-button').click();
+  await warning;
+});
+
 test('新形式チャットの自動展開時に実拡張の MAIN world がスクロール要求を抑える', async ({ extension: { context } }) => {
   const page = await context.newPage();
   await page.goto(watchUrl);
@@ -1179,8 +1278,15 @@ test('PERF-YTM-01 同一URLで切断された視聴ルートを解放し、再�
   await expect(dialog).toHaveJSProperty('hidden', false);
 });
 
-test('保存パネルは移動と保存先の選択を許し、範囲外に出ると自動で閉じる', async ({ extension: { context } }) => {
+test('保存パネルは移動と保存先の選択を許し、範囲外に出ると自動で閉じる', async ({ extension: { context, worker } }) => {
   const { page, save, dialog, events } = await savePanelPage(context);
+  const messages = [];
+  page.on('console', message => {
+    if (message.type() === 'debug' && message.text().startsWith('[youtube_mod] [save-panel]')) messages.push(message.text());
+  });
+  const enabled = page.waitForEvent('console', message => message.text().includes('[settings] change debug=true'));
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { debug: true } }));
+  await enabled;
   await save.hover();
   await expect(dialog).toBeVisible();
   await page.waitForTimeout(450);
@@ -1197,6 +1303,12 @@ test('保存パネルは移動と保存先の選択を許し、範囲外に出�
   await page.mouse.click(20, 270);
   await expect(dialog).toBeHidden();
   expect(await events()).toEqual(['save-open', 'save-close']);
+  await expect.poll(() => messages).toEqual([
+    '[youtube_mod] [save-panel] open:requested',
+    expect.stringMatching(/^\[youtube_mod\] \[save-panel\] open:success elapsedMs=\d+$/),
+    '[youtube_mod] [save-panel] close:requested',
+    '[youtube_mod] [save-panel] close:success',
+  ]);
 });
 
 test('実サイトと同じ新形式の保存シートは一覧とフッターを通り、外へ出ると繰り返し閉じる', async ({ extension: { context } }) => {

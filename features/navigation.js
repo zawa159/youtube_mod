@@ -9,6 +9,7 @@ const handleMiddleClick = (event) => {
   try {
     chrome.runtime.sendMessage({ action: 'play_Without_List_NewTab_msg', url: link.href }).then(response => {
       if (!response?.ok) YOUTUBE_MOD.warn('タブ生成失敗:', response?.error ?? '応答なし');
+      else YOUTUBE_MOD.debug('[video-tab] open:success', 'trigger=middle-click');
     }).catch(error => YOUTUBE_MOD.warn('タブ生成失敗:', error));
   } catch (error) { YOUTUBE_MOD.warn('メッセージ送信失敗:', error); }
 };

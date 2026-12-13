@@ -2,7 +2,13 @@
 const open_summary = ({ root, state }) => {
   if (state.summaryOpened || !state.summaryRequested) return;
   const description = root.querySelector('ytd-watch-metadata #description-inline-expander, ytd-watch-metadata #description ytd-text-inline-expander, ytd-watch-metadata #description, #description-inline-expander');
-  if (!description) return;
+  if (!description) {
+    if (YOUTUBE_MOD.config.debug && !state.summaryWaiting) {
+      state.summaryWaiting = true;
+      YOUTUBE_MOD.debug('[description] open:waiting', 'reason=description-missing');
+    }
+    return;
+  }
   const visible = YOUTUBE_MOD.visible;
   const label = el => YOUTUBE_MOD.normalize(el.getAttribute('aria-label') || el.textContent);
   const expandLabels = ['もっと見る', 'さらに表示', '詳細を表示', 'show more', 'more', '...more', '...もっと見る'];
@@ -14,8 +20,12 @@ const open_summary = ({ root, state }) => {
   if (expand) {
     state.summaryOpened = true;
     expand.click();
+    YOUTUBE_MOD.debug('[description] open:requested');
     return;
   }
   const collapse = controls.find(el => visible(el) && (el.id === 'collapse' || collapseLabels.includes(label(el))));
-  if (collapse) state.summaryOpened = true;
+  if (collapse) {
+    state.summaryOpened = true;
+    YOUTUBE_MOD.debug('[description] open:skip', 'reason=already-expanded');
+  }
 };

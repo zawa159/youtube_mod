@@ -30,6 +30,7 @@ const windowFullscreen = (() => {
       // 最大化中の resize で残った映像寸法を、元の枠に戻した後で再計算させる。
       if (needsLayout && player.isConnected) window.dispatchEvent(new Event('resize'));
     }
+    YOUTUBE_MOD.debug('[window-fullscreen] exit', restore ? 'mode=user-toggle' : 'mode=cleanup');
   }
 
   function clear() {
@@ -43,7 +44,10 @@ const windowFullscreen = (() => {
   function toggle(root, player) {
     if (active) { exit(); return; }
     if (isFullscreenMode(root) || player.hasAttribute('popover') ||
-        typeof player.showPopover !== 'function' || !player.querySelector('video')) return;
+        typeof player.showPopover !== 'function' || !player.querySelector('video')) {
+      YOUTUBE_MOD.debug('[window-fullscreen] enter:skip', 'reason=player-unavailable');
+      return;
+    }
 
     const style = getComputedStyle(player);
     const placeholder = document.createElement('div');
@@ -68,7 +72,7 @@ const windowFullscreen = (() => {
     try {
       player.showPopover();
       if (!player.matches(':popover-open')) {
-        YOUTUBE_MOD.debug('ウィンドウ内フルスクリーン: ポップオーバーが開かなかった');
+        YOUTUBE_MOD.debug('[window-fullscreen] enter:failed', 'reason=popover-not-open');
         exit(false);
         return;
       }
@@ -78,6 +82,7 @@ const windowFullscreen = (() => {
       return;
     }
     updateButton(true);
+    YOUTUBE_MOD.debug('[window-fullscreen] enter');
 
     // F11 の往復では元と同じ寸法になるため、最大化中に変わった事実を保持する。
     window.addEventListener('resize', () => {
@@ -145,6 +150,7 @@ const windowFullscreen = (() => {
         if (!event.repeat && !button.hidden) toggle(root, player);
       }, { capture: true, signal: buttonListener.signal });
       nativeButton.before(button);
+      YOUTUBE_MOD.debug('[window-fullscreen] button:ready');
     }
     if (button.hidden !== nativeFullscreen) button.hidden = nativeFullscreen;
   }
