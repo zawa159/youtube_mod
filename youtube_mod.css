@@ -190,6 +190,12 @@ html.ytmod-chat-scroll-lock > body {
   overflow: clip !important;
 }
 
+/* ウィンドウ内フルスクリーン中の文書スクロールを抑え、ホイール入力はプレイヤーに渡す。 */
+html:has(#movie_player.ytmod-window-fullscreen:popover-open) {
+  overflow: hidden !important;
+  overflow-anchor: none !important;
+}
+
 /* Window fullscreen is local to the player; do not change the watch layout. */
 #movie_player .ytmod-window-fullscreen-button[hidden] { display: none !important; }
 #movie_player .ytmod-window-fullscreen-button { position: relative; }
