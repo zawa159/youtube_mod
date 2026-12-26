@@ -41,6 +41,7 @@
   function clearRoot() {
     cancelChatRetry();
     cancelInitialChatLayout();
+    theaterRatio.clear();
     windowFullscreen.clear();
     stopChatTeaserScrollGuard?.();
     restore_Chat();
@@ -99,6 +100,7 @@
           watchRootWaitStarted = lastRun;
           debug('[navigation] watch-root:waiting');
         }
+        theaterRatio.clear();
         windowFullscreen.clear();
         fullscreenNeedsSync = true;
         return; // DOM生成または再表示待ち
@@ -114,6 +116,7 @@
       else state.initialTheater ??= true;
       if (fullscreenNeedsSync) syncWindowFullscreen(root);
       syncFullscreenChat(root);
+      if (!navigating) theaterRatio.sync(root);
       if (!config.menuNewline) root.classList.remove('ytmod-menu-newline');
       if (!config.hiddenThanks) root.classList.remove('ytmod-hide-thanks');
       if (!config.hiddenClip) root.classList.remove('ytmod-hide-clip');
@@ -166,10 +169,12 @@
       cancelPageRetries();
       cancelChatRetry();
       cancelInitialChatLayout();
+      theaterRatio.clear();
       windowFullscreen.clear();
     });
     document.addEventListener('yt-navigate-finish', initializePage);
     window.addEventListener('pagehide', () => {
+      theaterRatio.clear();
       windowFullscreen.clear();
       cancelInitialChatLayout();
     });
@@ -178,6 +183,13 @@
     window.addEventListener('hashchange', initializePage);
     window.addEventListener('pageshow', initializePage);
     document.addEventListener('fullscreenchange', initializePage);
+    // メタデータの確定、同じ video 要素での解像度変更、読み込み解除を既存の実行予約にまとめる。
+    function videoChanged(event) {
+      if (config.theaterRatio && !navigating && event.target.matches?.('video.html5-main-video')) schedule();
+    }
+    for (const type of ['loadedmetadata', 'resize', 'emptied']) {
+      document.addEventListener(type, videoChanged, true);
+    }
     // シアター切替ボタンのクリック、シークバーへのポインタ移動も補助手段にする。
     document.addEventListener('click', event => {
       if (event.target instanceof Element && event.target.closest('.ytp-size-button, .ytp-fullscreen-button')) initializePage();
@@ -307,6 +319,7 @@
       state.summaryRequested = config.summaryMode === 'always';
     }
     if (old.openDropdown && !config.openDropdown) disableAutoDropdown();
+    if (!config.theaterRatio) theaterRatio.clear();
     if (old.windowFullscreen !== config.windowFullscreen) {
       fullscreenNeedsSync = config.windowFullscreen;
       if (!config.windowFullscreen) windowFullscreen.clear();

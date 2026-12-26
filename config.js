@@ -12,6 +12,7 @@ const YOUTUBE_MOD_DEFAULTS = Object.freeze({
   openDropdown: true,           // マウスオーバーでメニューを開く
   openSaveDialog: true,         // 動画ページの保存先選択をマウスオーバーで開く
   watchLaterRemoveButton: false, // 後で見るの削除メニューを開く補助ボタン（試験機能）
+  theaterRatio: true,           // 横長動画のシアター枠を16:9に統一
   windowFullscreen: true,       // 動画プレイヤーにウィンドウ内最大化ボタンを追加
   flowChatFontSize: 70,          // ウィンドウ内フルスクリーン時の Flow Chat 本文とユーザーアイコンの倍率（%）
   debug: false                  // 開発用ログ

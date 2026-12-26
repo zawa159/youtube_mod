@@ -257,3 +257,25 @@ html body ytd-watch-flexy #movie_player.ytmod-window-fullscreen .ytp-chrome-bott
   left: 12px !important;
   right: 12px !important;
 }
+
+/* REQ-10: 高さは映像の解像度ではなく、チャット配置後のプレイヤー幅から決める。 */
+html:not(:fullscreen) ytd-watch-flexy.ytmod-theater-ratio:is([theater], [full-bleed-player]):not([fullscreen], :has(:fullscreen, #movie_player.ytp-fullscreen, #movie_player.ytmod-window-fullscreen)) {
+  & :is(#full-bleed-container, #player-full-bleed-container, #player-theater-container, #player-wide-container):has(#movie_player) {
+    height: min(var(--ytmod-theater-height), 100dvh - var(--ytd-masthead-height, 56px) - 16px) !important;
+  }
+  & #movie_player {
+    height: 100% !important;
+    background-color: #000;
+  }
+  & #movie_player .html5-video-container {
+    height: 100% !important;
+  }
+  & #movie_player .html5-video-container > video.html5-main-video {
+    width: 100% !important;
+    height: 100% !important;
+    left: 0 !important;
+    top: 0 !important;
+    object-fit: contain !important;
+    object-position: center !important;
+  }
+}
