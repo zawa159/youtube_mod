@@ -1694,3 +1694,164 @@ for (const scenario of startupChatCases) {
     }
   });
 }
+
+// REQ-10: 幅と動画比から高さを決めるシアターを模擬。映像の四辺に黄色の目印を描く。
+async function theaterPage(context) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await page.goto(watchUrl);
+  await page.addStyleTag({ content: `
+    #full-bleed-container {
+      margin-top: 56px;
+      height: min(calc(100vw * var(--ratio)), 100vh - 100px);
+      background: black;
+    }
+    #full-bleed-container #movie_player { width: 100%; height: 100%; }
+    video { object-fit: contain; }
+  ` });
+  await page.evaluate(() => {
+    const slot = document.querySelector('#fixture-player-slot');
+    slot.id = 'full-bleed-container';
+    slot.closest('ytd-watch-flexy').setAttribute('theater', '');
+    window.changeVideo = async (width, height) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#105982';
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = '#ffc04a';
+      ctx.lineWidth = 12;
+      ctx.strokeRect(6, 6, width - 12, height - 12);
+      slot.style.setProperty('--ratio', height / width);
+      const video = slot.querySelector('video');
+      video.srcObject?.getTracks().forEach(track => track.stop());
+      video.srcObject = canvas.captureStream();
+      await video.play();
+    };
+  });
+  return page;
+}
+
+test('REQ-10 横長映像の四辺・黒帯・サイズ変更・動画の切替と解除', async ({ extension: { context } }) => {
+  const page = await theaterPage(context);
+  const player = page.locator('#movie_player');
+  const root = page.locator('ytd-watch-flexy');
+  await expect(root).not.toHaveClass(/ytmod-theater-ratio/);
+  await page.evaluate(() => window.changeVideo(1120, 630));
+  await expect(player).toHaveCSS('height', '630px');
+  await expect(root).not.toHaveClass(/ytmod-theater-ratio/);
+  await page.evaluate(() => window.changeVideo(1120, 480));
+  await expect(player).toHaveCSS('height', '630px');
+  await expect(root).toHaveClass(/ytmod-theater-ratio/);
+  // 拡幅前のインライン寸法が残った状態でも四辺が収まることを確かめる。
+  await page.locator('video').evaluate(video => {
+    video.style.cssText = 'position:absolute; left:30px; top:0; width:800px; height:343px';
+  });
+  const image = await player.screenshot();
+  const pixels = await page.evaluate(async data => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return [[560, 74], [560, 75], [0, 315], [1119, 315], [560, 554], [560, 555]]
+      .map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3));
+  }, image.toString('base64'));
+  // Canvas → 動画の色空間変換で RGB が数段階ずれる。黒帯の境界座標は厳密に判定する。
+  for (const index of [0, 5]) expect(pixels[index]).toEqual([0, 0, 0]);
+  for (const [red, green, blue] of pixels.slice(1, 5)) {
+    expect(Math.max(Math.abs(red - 255), Math.abs(green - 192), Math.abs(blue - 74))).toBeLessThanOrEqual(4);
+  }
+  await page.setViewportSize({ width: 960, height: 720 });
+  await expect(player).toHaveCSS('height', '540px');
+  await page.setViewportSize({ width: 960, height: 450 });
+  await expect.poll(async () => (await player.boundingBox()).height).toBeLessThanOrEqual(394);
+  await page.locator('#fixture-play').click();
+  await expect(player).toHaveAttribute('data-play-clicks', '1');
+  expect(await page.evaluate(() => [scrollY, document.documentElement.scrollWidth])).toEqual([0, 960]);
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await page.locator('video').evaluate(video => video.removeAttribute('style'));
+  for (const [width, height] of [[1120, 630], [640, 480], [360, 640]]) {
+    await page.evaluate(([w, h]) => window.changeVideo(w, h), [width, height]);
+    await expect(root).not.toHaveClass(/ytmod-theater-ratio/);
+    await expect(player).toHaveCSS('height', width === 1120 ? '630px' : '700px');
+    await page.evaluate(() => window.changeVideo(1120, 480));
+    await expect(player).toHaveCSS('height', '630px');
+  }
+  await page.evaluate(() => {
+    history.pushState({}, '', '/feed/subscriptions');
+    document.dispatchEvent(new Event('yt-navigate-finish'));
+  });
+  await expect(player).toHaveCSS('height', '480px');
+});
+
+test('REQ-10 シアターと両全画面の往復・設定の保存とタブ同期', async ({ extension: { context, worker } }) => {
+  const page = await theaterPage(context);
+  const other = await theaterPage(context);
+  for (const tab of [page, other]) {
+    await tab.evaluate(() => window.changeVideo(1120, 480));
+    await expect(tab.locator('#movie_player')).toHaveCSS('height', '630px');
+  }
+  const player = page.locator('#movie_player');
+  const popup = await context.newPage();
+  await popup.goto(popupUrl(worker));
+  const setting = popup.locator('[name="theaterRatio"]');
+  await expect(setting).toBeChecked();
+  await setting.uncheck();
+  for (const tab of [page, other]) await expect(tab.locator('#movie_player')).toHaveCSS('height', '480px');
+  await popup.reload();
+  await expect(setting).toBeEnabled();
+  await expect(setting).not.toBeChecked();
+  await setting.check();
+  await page.bringToFront();
+  await expect(player).toHaveCSS('height', '630px');
+  await page.locator('.ytp-size-button').click();
+  await expect(player).toHaveCSS('height', '480px');
+  await page.locator('.ytp-size-button').click();
+  await expect(player).toHaveCSS('height', '630px');
+  await page.locator('.ytp-fullscreen-button').click();
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+  await expect(player).toHaveCSS('height', '800px');
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(player).toHaveCSS('height', '630px');
+  await page.locator('.ytmod-window-fullscreen-button').click();
+  await expect(player).toHaveCSS('height', '800px');
+  await page.keyboard.press('Escape');
+  await expect(player).toHaveCSS('height', '630px');
+});
+
+test('REQ-10 チャット移動前後の実幅に追従し、字幕・操作欄とスクロール位置を保つ', async ({ extension: { context, worker } }) => {
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { openChatReplays: false } }));
+  const page = await theaterPage(context);
+  await page.addStyleTag({ content: `
+    #full-bleed-container { width: calc(100% - 320px); }
+    #secondary-inner { min-height: 1px; }
+    #chat { width: 320px; height: 240px; }
+    .ytp-caption-window-container { position: absolute; bottom: 60px; left: 40%; }
+  ` });
+  const player = page.locator('#movie_player');
+  await page.evaluate(() => {
+    window.scrollTo(0, 24);
+    document.querySelector('#movie_player').insertAdjacentHTML('beforeend',
+      '<div class="ytp-caption-window-container">Subtitle</div>');
+    return window.changeVideo(1120, 480);
+  });
+  await expect(player).toHaveCSS('height', '450px');
+  await page.evaluate(() => {
+    document.querySelector('ytd-watch-flexy').insertAdjacentHTML('beforeend',
+      '<div id="panels-full-bleed-container"><div id="chat-container"><ytd-live-chat-frame id="chat">Chat</ytd-live-chat-frame></div></div>');
+  });
+  await expect(page.locator('#secondary-inner #chat')).toBeVisible();
+  await expect(player).toHaveCSS('width', '1120px');
+  await expect(player).toHaveCSS('height', '630px');
+  await expect(page.locator('.ytp-caption-window-container')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.ytp-chrome-bottom')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => scrollY)).toBe(24);
+  await page.locator('#chat-container').evaluate(node => node.remove());
+  await expect(player).toHaveCSS('height', '450px');
+  expect(await page.evaluate(() => scrollY)).toBe(24);
+});
