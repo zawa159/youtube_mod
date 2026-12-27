@@ -1855,3 +1855,75 @@ test('REQ-10 チャット移動前後の実幅に追従し、字幕・操作欄�
   await expect(player).toHaveCSS('height', '450px');
   expect(await page.evaluate(() => scrollY)).toBe(24);
 });
+
+// BUG-14 調査用。現行版がどの行のトリガーを要求したかを記録する。
+// 遷移中のクリック等も含め、直接削除実装後の期待値とは区別する。
+test('BUG-14 後で見るの補助ボタンと既存メニュー・行・SPA 遷移の関係', async ({ extension: { context, worker } }) => {
+  const page = await context.newPage();
+  const playlist = 'https://www.youtube.com/playlist?list=WL';
+  const row = id => `
+    <ytd-playlist-video-renderer id="${id}">
+      <a href="/watch?v=${id}&amp;list=WL">動画 ${id}</a>
+      <ytd-menu-renderer><button class="dropdown-trigger" aria-label="その他の操作">…</button></ytd-menu-renderer>
+    </ytd-playlist-video-renderer>`;
+  await page.route(playlist, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html>
+      ${row('aaaaaaaaaaa')}${row('bbbbbbbbbbb')}
+      <ytd-menu-popup-renderer hidden><button id="remove">「後で見る」から削除</button></ytd-menu-popup-renderer>
+      <script>
+        window.clicks = [];
+        const popup = document.querySelector('ytd-menu-popup-renderer');
+        document.addEventListener('click', event => {
+          if (event.target.id === 'remove') window.clicks.push('remove');
+          if (!event.target.matches('.dropdown-trigger')) return;
+          const owner = event.target.closest('ytd-playlist-video-renderer').id;
+          window.clicks.push(owner);
+          popup.dataset.owner = owner;
+          popup.hidden = false;
+        });
+      </script>`,
+  }));
+  await worker.evaluate(() => chrome.storage.local.set({ youtubeModSettings: { watchLaterRemoveButton: true } }));
+  await page.goto(playlist);
+  const target = page.locator('#aaaaaaaaaaa .ytmod-remove-button');
+  const popup = page.locator('ytd-menu-popup-renderer');
+  const clicks = () => page.evaluate(() => window.clicks);
+
+  await expect(page.locator('.ytmod-remove-button')).toHaveCount(2);
+  await expect(popup).toBeHidden();
+  await target.click();
+  await expect(popup).toBeVisible();
+  await expect(popup).toHaveAttribute('data-owner', 'aaaaaaaaaaa');
+  await target.click();
+  expect(await clicks()).toEqual(['aaaaaaaaaaa']);
+
+  await popup.evaluate(element => { element.hidden = true; });
+  await page.locator('#bbbbbbbbbbb .dropdown-trigger').evaluate(button => button.click());
+  await target.click();
+  await expect(popup).toBeVisible();
+  await expect(popup).toHaveAttribute('data-owner', 'bbbbbbbbbbb');
+  expect(await clicks()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+  await popup.evaluate(element => { element.hidden = true; });
+  await target.evaluate(button => {
+    const row = button.closest('ytd-playlist-video-renderer');
+    row.querySelector('.dropdown-trigger').addEventListener('click', () => window.clicks.push('detached'));
+    row.remove();
+    button.click();
+  });
+  expect(await clicks()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+  const remaining = page.locator('#bbbbbbbbbbb .ytmod-remove-button');
+  await remaining.evaluate(button => {
+    document.dispatchEvent(new Event('yt-navigate-start'));
+    button.click();
+  });
+  expect(await clicks()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'bbbbbbbbbbb']);
+  await remaining.evaluate(button => {
+    history.pushState({}, '', '/playlist?list=PLother');
+    document.querySelector('ytd-menu-popup-renderer').hidden = true;
+    button.click();
+  });
+  expect(await clicks()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'bbbbbbbbbbb']);
+});
